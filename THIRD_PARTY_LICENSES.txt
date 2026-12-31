@@ -1,0 +1,24 @@
+BterNet for Windows — third-party notices
+
+Bundled cores are separate executables. These upstream references identify the
+versions included in the standard Windows x64 build.
+
+Xray-core 26.5.9 — Mozilla Public License 2.0
+Source and license: https://github.com/XTLS/Xray-core/tree/v26.5.9
+
+sing-box 1.13.11 — GNU General Public License 3.0 or later
+Source and license: https://github.com/SagerNet/sing-box/tree/v1.13.11
+
+Zurvan Core — see upstream repository
+Source and license: https://github.com/Hajiyor/Zurvan
+
+Wintun 0.14.1 — WireGuard LLC Prebuilt Binaries License
+Binary distribution and license: https://www.wintun.net/
+
+Vazirmatn 33.003 — SIL Open Font License 1.1
+Source and license: https://github.com/rastikerdar/vazirmatn
+
+JetBrains Mono 2.304 — SIL Open Font License 1.1
+Source and license: https://github.com/JetBrains/JetBrainsMono
+
+Optional cores installed separately retain their own licenses.

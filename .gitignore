@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target
+Cargo.lock.bak
+
+# Local distribution & release packages
+/dist
+*.zip
+*.exe
+*.msi
+
+# Bundled third-party core binaries & geo databases (shipped in GitHub Releases, not git)
+resources/cores/**/*.exe
+resources/cores/**/*.dll
+resources/cores/**/*.dat
+
+# Logs & OS junk
+*.log
+.DS_Store
+Thumbs.db

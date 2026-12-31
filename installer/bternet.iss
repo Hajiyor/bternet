@@ -25,8 +25,7 @@ AppUpdatesURL=https://github.com/Hajiyor/bternet/releases
 DefaultDirName={autopf}\BterNet
 DefaultGroupName=BterNet
 AllowNoIcons=yes
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
@@ -56,4 +55,4 @@ Name: "{group}\{cm:UninstallProgram,BterNet}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\BterNet"; Filename: "{app}\BterNet.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\BterNet.exe"; Description: "{cm:LaunchProgram,BterNet}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\BterNet.exe"; Description: "{cm:LaunchProgram,BterNet}"; Flags: nowait postinstall skipifsilent shellexec

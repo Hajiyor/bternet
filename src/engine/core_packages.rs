@@ -23,7 +23,7 @@ pub struct Receipt {
     pub hashes: BTreeMap<String, String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoreStatus {
     pub id: EngineId,

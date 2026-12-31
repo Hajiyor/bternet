@@ -303,6 +303,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 bottom: s(6.0),
                 left: 0.0,
             }))
+            .id(scrollable::Id::new("settings_scroll"))
             .direction(vscroll_dir())
             .style(scroll_style(p))
             .height(Length::Fill)
@@ -1434,7 +1435,7 @@ fn view_methods_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     let cores = [
         (EngineId::Xray, "Xray-core", "VLESS · VMess · Trojan · SS · Reality"),
         (EngineId::SingBox, "sing-box", "Hysteria2 · TUIC · ShadowTLS · AnyTLS"),
-        (EngineId::Zurvan, "Zurvan Core", "VLESS · VMess · Trojan · SS · Hysteria2 · TUIC (Rust)"),
+        (EngineId::Zurvan, "Zurvan Core", "VLESS · VMess · Trojan · SS · Hysteria2 · TUIC · DNS Tunnel (Rust)"),
         (EngineId::WireGuard, "WireGuard", "WireGuard Full Tunnel"),
         (EngineId::OpenVpn, "OpenVPN", "OpenVPN Full Tunnel"),
         (EngineId::Ssh, "SSH", "OpenSSH SOCKS Tunnel"),
@@ -1446,17 +1447,35 @@ fn view_methods_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     ];
 
     let mut cores_col = Column::new().spacing(s(6.0)).width(Length::Fill);
-    cores_col = cores_col.push(
-        container(txt_for(
-            lang,
-            tr.methods_cores_title,
-            11.2,
-            Weight::Bold,
-            p.muted,
-        ))
-        .width(Length::Fill)
-        .align_x(align_h),
-    );
+    let check_updates_btn = button(txt_for(
+        lang,
+        if app.core_checking_updates {
+            tr.methods_core_checking
+        } else {
+            tr.methods_core_check_updates
+        },
+        9.6,
+        Weight::Bold,
+        if app.core_checking_updates {
+            p.muted
+        } else {
+            p.chip_tx
+        },
+    ))
+    .padding(Padding::from([s(4.5), s(9.0)]))
+    .on_press_maybe((!app.core_checking_updates).then_some(Message::CheckCoreUpdates))
+    .style(ghost_btn_style(p, 7.5));
+
+    let cores_title_lbl = txt_for(lang, tr.methods_cores_title, 11.2, Weight::Bold, p.muted);
+    let cores_header = if rtl {
+        row![check_updates_btn, horizontal_space(), cores_title_lbl]
+    } else {
+        row![cores_title_lbl, horizontal_space(), check_updates_btn]
+    }
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    cores_col = cores_col.push(cores_header);
+
     if let Some(notice) = &app.core_notice {
         cores_col = cores_col.push(
             container(txt_for(lang, notice, 10.2, Weight::Semibold, p.chip_tx))
@@ -1465,17 +1484,48 @@ fn view_methods_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         );
     }
     for (id, name, desc) in cores {
-        let st = core_packages::status(&app.core.binaries, id);
-        let ready = st.installed;
+        let cached = app.core_statuses.get(&id);
+        let ready = cached.map(|st| st.installed).unwrap_or(false);
+        let can_manage = cached
+            .map(|st| st.can_manage)
+            .unwrap_or_else(|| core_packages::releases::supported(id));
+        let installed_ver = cached.and_then(|st| st.version.as_deref());
         let busy = app.core_busy == Some(id);
         let badge_color = if ready { p.chip_tx } else { p.muted };
-        let ver_text = st.version.map(|v| format!("v{v}")).unwrap_or_else(|| {
-            if ready {
-                tr.methods_core_ready.into()
+        let ver_text = if cached.is_none() {
+            tr.methods_core_loading.to_owned()
+        } else if let Some(v) = installed_ver {
+            let clean = v.trim_start_matches('v');
+            format!("v{clean}")
+        } else if ready {
+            tr.methods_core_ready.into()
+        } else {
+            tr.methods_core_not_installed.into()
+        };
+
+        let latest_info = app.core_latest.get(&id);
+        let mut has_update = false;
+        let mut update_pill: Option<(String, Color)> = None;
+        if let Some(Ok(latest_raw)) = latest_info {
+            let latest_clean = latest_raw.trim_start_matches('v');
+            if let Some(cur) = installed_ver {
+                let cur_clean = cur.trim_start_matches('v');
+                if !latest_clean.is_empty() && latest_clean != cur_clean {
+                    has_update = true;
+                    update_pill = Some((
+                        format!("{} · v{latest_clean}", tr.methods_core_update_avail),
+                        p.orange,
+                    ));
+                } else {
+                    update_pill = Some((format!("✓ {}", tr.methods_core_up_to_date), p.accent));
+                }
+            } else if ready {
+                has_update = true;
+                update_pill = Some((format!("v{latest_clean}"), p.orange));
             } else {
-                tr.methods_core_not_installed.into()
+                update_pill = Some((format!("v{latest_clean}"), p.muted));
             }
-        });
+        }
 
         let mut actions = row![].spacing(s(5.0)).align_y(Alignment::Center);
         if busy {
@@ -1487,23 +1537,32 @@ fn view_methods_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 p.chip_tx,
             ));
         } else {
-            if st.can_manage {
-                actions = actions.push(
-                    button(txt_for(
-                        lang,
-                        if ready {
-                            tr.methods_core_update
-                        } else {
-                            tr.methods_core_install
-                        },
-                        9.5,
-                        Weight::Bold,
-                        if ready { p.text } else { p.chip_tx },
-                    ))
-                    .padding(Padding::from([s(4.0), s(8.0)]))
-                    .on_press(Message::InstallCore(id, ready))
-                    .style(ghost_btn_style(p, 7.0)),
-                );
+            if can_manage {
+                let upd_btn = button(txt_for(
+                    lang,
+                    if ready {
+                        tr.methods_core_update
+                    } else {
+                        tr.methods_core_install
+                    },
+                    9.5,
+                    Weight::Bold,
+                    if has_update {
+                        p.on_accent
+                    } else if ready {
+                        p.text
+                    } else {
+                        p.chip_tx
+                    },
+                ))
+                .padding(Padding::from([s(4.0), s(8.0)]))
+                .on_press(Message::InstallCore(id, ready));
+                let upd_btn = if has_update {
+                    upd_btn.style(primary_btn_style(p, 7.0))
+                } else {
+                    upd_btn.style(ghost_btn_style(p, 7.0))
+                };
+                actions = actions.push(upd_btn);
             }
             if ready {
                 actions = actions.push(
@@ -1537,6 +1596,23 @@ fn view_methods_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 ..Default::default()
             });
 
+        let mut badges_row = row![badge].spacing(s(5.0)).align_y(Alignment::Center);
+        if let Some((pill_txt, pill_col)) = update_pill {
+            badges_row = badges_row.push(
+                container(txt_for(lang, pill_txt, 8.8, Weight::Semibold, pill_col))
+                    .padding(Padding::from([s(2.0), s(6.5)]))
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(with_alpha(pill_col, 0.12))),
+                        border: Border {
+                            color: with_alpha(pill_col, 0.30),
+                            width: 1.0,
+                            radius: s(7.0).into(),
+                        },
+                        ..Default::default()
+                    }),
+            );
+        }
+
         let info_col = column![
             txt_for(lang, name, 11.4, Weight::Bold, p.text),
             txt_for(lang, desc, 9.6, Weight::Normal, p.muted),
@@ -1545,9 +1621,9 @@ fn view_methods_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         .align_x(align_x);
 
         let top_row = if rtl {
-            row![badge, horizontal_space(), info_col]
+            row![badges_row, horizontal_space(), info_col]
         } else {
-            row![info_col, horizontal_space(), badge]
+            row![info_col, horizontal_space(), badges_row]
         }
         .align_y(Alignment::Center);
 

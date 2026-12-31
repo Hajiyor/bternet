@@ -8,12 +8,13 @@ use iced::window;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::CoreRuntime;
+use crate::engine::core_packages::CoreStatus;
 use crate::engine::logbus::LogLine;
 use crate::engine::supervisor::ChainEndpoints;
 use crate::engine::{EngineId, Protocol, TrafficStats};
 use crate::net::dns_probe::ResolverScanResult;
 use crate::net::publicip::PublicIp;
-use crate::net::speedtest::SpeedResult;
+use crate::net::speedtest::{Phase as SpeedLivePhase, SpeedProgress, SpeedResult};
 use crate::net::updater::{UpdateAsset, UpdateCheckOutcome, UpdateInfo};
 use crate::share_links::StoredConfig;
 use crate::storage;
@@ -396,6 +397,9 @@ pub struct App {
     pub preferred_core: Option<EngineId>,
     pub core_busy: Option<EngineId>,
     pub core_notice: Option<String>,
+    pub core_statuses: HashMap<EngineId, CoreStatus>,
+    pub core_latest: HashMap<EngineId, Result<String, String>>,
+    pub core_checking_updates: bool,
 
     // DNS
     pub dns_scope: &'static str,
@@ -424,6 +428,12 @@ pub struct App {
     pub speed_run_id: u64,
     pub speed_result: Option<SpeedResult>,
     pub speed_error: Option<String>,
+    pub speed_live_phase: Option<SpeedLivePhase>,
+    pub speed_live_value: f64,
+    pub speed_display_value: f32,
+    pub speed_dl_samples: Vec<f32>,
+    pub speed_ul_samples: Vec<f32>,
+    pub speed_anim_tick: u64,
 
     // Settings flags & ports
     pub lang: LangChoice,
@@ -569,6 +579,9 @@ impl App {
             preferred_core: saved_settings.preferred_core,
             core_busy: None,
             core_notice: None,
+            core_statuses: HashMap::new(),
+            core_latest: HashMap::new(),
+            core_checking_updates: false,
 
             dns_scope: "همه",
             dns_d1: String::new(),
@@ -595,6 +608,12 @@ impl App {
             speed_run_id: 0,
             speed_result: None,
             speed_error: None,
+            speed_live_phase: None,
+            speed_live_value: 0.0,
+            speed_display_value: 0.0,
+            speed_dl_samples: Vec::new(),
+            speed_ul_samples: Vec::new(),
+            speed_anim_tick: 0,
 
             lang: saved_settings.lang,
             close_behavior: saved_settings.close_behavior,
@@ -816,6 +835,10 @@ pub enum Message {
     FragLengthChanged(String),
     FragIntervalChanged(String),
     SetPreferredCore(Option<EngineId>),
+    RefreshCoreStatuses,
+    CoreStatusesLoaded(HashMap<EngineId, CoreStatus>),
+    CheckCoreUpdates,
+    CoreUpdatesChecked(Vec<(EngineId, Result<String, String>)>),
     InstallCore(EngineId, bool), // (id, update)
     VerifyCore(EngineId),
     CoreActionDone(EngineId, Result<String, String>),
@@ -853,7 +876,9 @@ pub enum Message {
     SetSpeedProvider(SpeedProviderChoice),
     ToggleSpeedTest,
     CancelSpeedTest,
+    SpeedProgressUpdate(u64, SpeedProgress),
     SpeedFinished(u64, Result<SpeedResult, String>),
+    SpeedAnimTick,
 
     // Settings
     SetTheme(ThemeName),

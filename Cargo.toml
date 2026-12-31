@@ -1,6 +1,6 @@
 [package]
 name = "betrnet-native"
-version = "0.0.0-beta"
+version = "0.0.1-beta"
 edition = "2021"
 description = "BterNet — Multi-core chainable VPN client for Windows"
 license = "GPL-3.0-or-later"

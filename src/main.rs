@@ -142,10 +142,13 @@ pub fn main() -> iced::Result {
             if tun_elevated {
                 app.tun = true;
             }
-            let mut boot_tasks = vec![Task::perform(
-                async move { net::publicip::lookup(None).await.ok() },
-                Message::PublicIpFetched,
-            )];
+            let mut boot_tasks = vec![
+                Task::perform(
+                    async move { net::publicip::lookup(None).await.ok() },
+                    Message::PublicIpFetched,
+                ),
+                update(&mut app, Message::RefreshCoreStatuses),
+            ];
             if !((app.start_hidden || start_hidden_arg) && !tun_elevated) {
                 boot_tasks.push(open_main_window(&mut app));
             }
@@ -557,12 +560,36 @@ async fn measure_configs_real(
                         logs: core.logs.clone(),
                         run_dir: storage::run_dir(),
                     };
-                    eng.preflight(&spec, &ctx).await.ok()?;
+                    if let Err(err) = eng.preflight(&spec, &ctx).await {
+                        core.logs.app(
+                            LogLevel::Warn,
+                            format!("تست {}: پیش‌بررسی ناموفق ({err})", link.engine.display_name()),
+                        );
+                        return None;
+                    }
                     let lease = alloc
                         .lease(PortWish::Ephemeral, PortWish::None, PortWish::None)
                         .ok()?;
-                    let rendered = eng.build_config(&spec, &lease).ok()?;
-                    let handle = eng.start(rendered, lease, ctx.clone()).await.ok()?;
+                    let rendered = match eng.build_config(&spec, &lease) {
+                        Ok(r) => r,
+                        Err(err) => {
+                            core.logs.app(
+                                LogLevel::Warn,
+                                format!("تست {}: ساخت کانفیگ ناموفق ({err})", link.engine.display_name()),
+                            );
+                            return None;
+                        }
+                    };
+                    let handle = match eng.start(rendered, lease, ctx.clone()).await {
+                        Ok(h) => h,
+                        Err(err) => {
+                            core.logs.app(
+                                LogLevel::Warn,
+                                format!("تست {}: اجرای هسته ناموفق ({err})", link.engine.display_name()),
+                            );
+                            return None;
+                        }
+                    };
                     let port = handle.exposes.as_ref().map(|e| e.port);
                     let measured = if let Some(p) = port {
                         net::latency::through_proxy(p, 1)
@@ -937,17 +964,31 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             if sub == VpnSubTab::Dns {
                 let scope = scope_for(app.dns_scope);
                 return Task::perform(
-                    async move { sys::dns::current(scope).unwrap_or_default() },
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            sys::dns::current(scope).unwrap_or_default()
+                        })
+                        .await
+                        .unwrap_or_default()
+                    },
                     Message::DnsLoaded,
                 );
             }
         }
-        Message::OpenSettingsSection(sec) => app.settings_section = sec,
+        Message::OpenSettingsSection(sec) => {
+            app.settings_section = sec;
+            if sec == Some(state::SettingsSection::Methods) && app.core_statuses.is_empty() {
+                return update(app, Message::RefreshCoreStatuses);
+            }
+        }
         Message::ToggleSettingsSection(sec) => {
             if app.settings_section == Some(sec) {
                 app.settings_section = None;
             } else {
                 app.settings_section = Some(sec);
+                if sec == state::SettingsSection::Methods && app.core_statuses.is_empty() {
+                    return update(app, Message::RefreshCoreStatuses);
+                }
             }
         }
         Message::SettingsQueryChanged(q) => app.settings_query = q,
@@ -1939,6 +1980,103 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.preferred_core = core;
             app.save_settings();
         }
+        Message::RefreshCoreStatuses => {
+            let binaries = app.core.binaries.clone();
+            return Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        let mut map = std::collections::HashMap::new();
+                        for id in engine::EngineId::ALL {
+                            map.insert(id, engine::core_packages::status(&binaries, id));
+                        }
+                        map
+                    })
+                    .await
+                    .unwrap_or_default()
+                },
+                Message::CoreStatusesLoaded,
+            );
+        }
+        Message::CoreStatusesLoaded(map) => {
+            app.core_statuses = map;
+        }
+        Message::CheckCoreUpdates => {
+            if app.core_checking_updates {
+                return Task::none();
+            }
+            app.core_checking_updates = true;
+            app.core_notice = Some("در حال بررسی آخرین نسخه هسته‌ها از GitHub…".into());
+            let socks = app
+                .endpoints
+                .as_ref()
+                .and_then(|e| e.socks.as_ref())
+                .map(|s| s.port);
+            return Task::perform(
+                async move {
+                    let targets = [
+                        engine::EngineId::Xray,
+                        engine::EngineId::SingBox,
+                        engine::EngineId::Zurvan,
+                        engine::EngineId::Dnstt,
+                        engine::EngineId::MasterDns,
+                        engine::EngineId::VayDns,
+                        engine::EngineId::Slipstream,
+                    ];
+                    let mut set = tokio::task::JoinSet::new();
+                    for id in targets {
+                        set.spawn(async move {
+                            let res = engine::core_packages::releases::check_latest(
+                                id,
+                                socks,
+                                socks.is_none(),
+                            )
+                            .await
+                            .map_err(|e| e.to_string());
+                            (id, res)
+                        });
+                    }
+                    let mut out = Vec::with_capacity(targets.len());
+                    while let Some(res) = set.join_next().await {
+                        if let Ok(item) = res {
+                            out.push(item);
+                        }
+                    }
+                    out
+                },
+                Message::CoreUpdatesChecked,
+            );
+        }
+        Message::CoreUpdatesChecked(results) => {
+            app.core_checking_updates = false;
+            let mut updates_found = 0usize;
+            let mut ok_count = 0usize;
+            for (id, res) in results {
+                if let Ok(ref latest) = res {
+                    ok_count += 1;
+                    let latest_clean = latest.trim_start_matches('v');
+                    if let Some(st) = app.core_statuses.get(&id) {
+                        if st.installed {
+                            let cur_clean = st
+                                .version
+                                .as_deref()
+                                .unwrap_or_default()
+                                .trim_start_matches('v');
+                            if !latest_clean.is_empty() && cur_clean != latest_clean {
+                                updates_found += 1;
+                            }
+                        }
+                    }
+                }
+                app.core_latest.insert(id, res);
+            }
+            app.core_notice = Some(if ok_count == 0 {
+                "خطا در ارتباط با GitHub برای بررسی هسته‌ها.".into()
+            } else if updates_found > 0 {
+                format!("بررسی انجام شد — {updates_found} هسته نسخه جدیدتر دارد.")
+            } else {
+                "همه‌ی هسته‌های نصب‌شده بروز هستند ✓".into()
+            });
+        }
         Message::InstallCore(id, is_update) => {
             if app.core_busy.is_some() {
                 return Task::none();
@@ -1969,10 +2107,25 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             );
         }
         Message::VerifyCore(id) => {
-            let res = engine::core_packages::verify(&app.core.binaries, id)
-                .map(|_| format!("امضای SHA-256 هسته‌ی {} معتبر است ✓", id.display_name()))
-                .map_err(|e| e.to_string());
-            return update(app, Message::CoreActionDone(id, res));
+            if app.core_busy.is_some() {
+                return Task::none();
+            }
+            app.core_busy = Some(id);
+            app.core_notice = Some(format!("در حال بررسی امضای {}…", id.display_name()));
+            let binaries = app.core.binaries.clone();
+            return Task::perform(
+                async move {
+                    let res = tokio::task::spawn_blocking(move || {
+                        engine::core_packages::verify(&binaries, id)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(error::Error::Other(e.to_string())))
+                    .map(|_| format!("امضای SHA-256 هسته‌ی {} معتبر است ✓", id.display_name()))
+                    .map_err(|e| e.to_string());
+                    (id, res)
+                },
+                |(id, res)| Message::CoreActionDone(id, res),
+            );
         }
         Message::CoreActionDone(_id, res) => {
             app.core_busy = None;
@@ -1980,6 +2133,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                 Ok(msg) => msg,
                 Err(err) => err,
             });
+            return update(app, Message::RefreshCoreStatuses);
         }
 
         // --- REAL WINDOWS DNS ---
@@ -2283,6 +2437,8 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::CancelSpeedTest => {
             app.speed_run_id = app.speed_run_id.wrapping_add(1);
             app.speed_phase = SpeedPhase::Idle;
+            app.speed_live_phase = None;
+            app.speed_live_value = 0.0;
             app.speed_error = None;
         }
         Message::ToggleSpeedTest => {
@@ -2292,6 +2448,12 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.speed_run_id = app.speed_run_id.wrapping_add(1);
             let run_id = app.speed_run_id;
             app.speed_phase = SpeedPhase::Running;
+            app.speed_live_phase = Some(net::speedtest::Phase::Ping);
+            app.speed_live_value = 0.0;
+            app.speed_display_value = 0.0;
+            app.speed_dl_samples.clear();
+            app.speed_ul_samples.clear();
+            app.speed_result = None;
             app.speed_error = None;
             let provider = app.speed_provider;
             let socks = app
@@ -2299,45 +2461,106 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                 .as_ref()
                 .and_then(|e| e.socks.as_ref())
                 .map(|s| s.port);
-            return Task::perform(
-                async move {
+            return Task::run(
+                iced::stream::channel(32, move |mut output| async move {
+                    let tx = std::sync::Mutex::new(output.clone());
+                    let on_progress = |prog: net::speedtest::SpeedProgress| {
+                        if let Ok(mut guard) = tx.lock() {
+                            let _ = guard.try_send(Message::SpeedProgressUpdate(run_id, prog));
+                        }
+                    };
                     let res = match provider {
                         SpeedProviderChoice::Cloudflare => {
-                            net::speedtest::run(socks, socks.is_none(), |_| {})
+                            net::speedtest::run(socks, socks.is_none(), on_progress)
                                 .await
                                 .map_err(|e| e.to_string())
                         }
                         SpeedProviderChoice::Ookla => {
                             if net::speedtest::ookla_program().is_some() {
-                                net::speedtest::run_ookla(|_| {})
+                                net::speedtest::run_ookla(on_progress)
                                     .await
                                     .map_err(|e| e.to_string())
                             } else {
-                                net::speedtest::run(socks, socks.is_none(), |_| {})
+                                net::speedtest::run(socks, socks.is_none(), on_progress)
                                     .await
                                     .map_err(|e| e.to_string())
                             }
                         }
                     };
-                    (run_id, res)
-                },
-                |(id, res)| Message::SpeedFinished(id, res),
+                    let _ = output.try_send(Message::SpeedFinished(run_id, res));
+                }),
+                |msg| msg,
             );
+        }
+        Message::SpeedProgressUpdate(run_id, prog) => {
+            if run_id != app.speed_run_id || app.speed_phase != SpeedPhase::Running {
+                return Task::none();
+            }
+            app.speed_live_phase = Some(prog.phase);
+            if let Some(m) = prog.measurements {
+                app.speed_result = Some(m);
+            }
+            if let Some(v) = prog.value {
+                if v.is_finite() && v >= 0.0 {
+                    app.speed_live_value = v;
+                    match prog.phase {
+                        net::speedtest::Phase::Download => {
+                            if app.speed_dl_samples.len() >= 80 {
+                                app.speed_dl_samples.remove(0);
+                            }
+                            app.speed_dl_samples.push(v as f32);
+                        }
+                        net::speedtest::Phase::Upload => {
+                            if app.speed_ul_samples.len() >= 80 {
+                                app.speed_ul_samples.remove(0);
+                            }
+                            app.speed_ul_samples.push(v as f32);
+                        }
+                        net::speedtest::Phase::Ping => {}
+                    }
+                }
+            }
         }
         Message::SpeedFinished(run_id, res) => {
             if run_id != app.speed_run_id {
                 return Task::none();
             }
+            app.speed_live_phase = None;
             match res {
                 Ok(result) => {
+                    app.speed_live_value = result.download_mbps.unwrap_or(0.0);
                     app.speed_result = Some(result);
                     app.speed_phase = SpeedPhase::Done;
                     app.speed_error = None;
                 }
                 Err(err) => {
+                    app.speed_live_value = 0.0;
                     app.speed_phase = SpeedPhase::Failed;
                     app.speed_error = Some(err);
                 }
+            }
+        }
+        Message::SpeedAnimTick => {
+            app.speed_anim_tick = app.speed_anim_tick.wrapping_add(1);
+            let target = match app.speed_phase {
+                SpeedPhase::Running => match app.speed_live_phase {
+                    Some(net::speedtest::Phase::Download | net::speedtest::Phase::Upload) => {
+                        app.speed_live_value as f32
+                    }
+                    _ => 0.0,
+                },
+                SpeedPhase::Done => app
+                    .speed_result
+                    .as_ref()
+                    .and_then(|r| r.download_mbps)
+                    .unwrap_or(0.0) as f32,
+                _ => 0.0,
+            };
+            let diff = target - app.speed_display_value;
+            if diff.abs() < 0.04 {
+                app.speed_display_value = target;
+            } else {
+                app.speed_display_value += diff * 0.16;
             }
         }
 
@@ -2643,6 +2866,22 @@ fn subscription(app: &App) -> Subscription<Message> {
     }
     if app.is_width_animating() {
         subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::WidthAnimTick));
+    }
+    if app.tab == Tab::Speed && app.main_window_id.is_some() {
+        let target = if app.speed_phase == SpeedPhase::Done {
+            app.speed_result
+                .as_ref()
+                .and_then(|r| r.download_mbps)
+                .unwrap_or(0.0) as f32
+        } else {
+            app.speed_live_value as f32
+        };
+        let settling = (app.speed_display_value - target).abs() > 0.05;
+        if app.speed_phase == SpeedPhase::Running || settling {
+            subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::SpeedAnimTick));
+        } else if app.speed_phase == SpeedPhase::Idle && app.speed_result.is_none() {
+            subs.push(iced::time::every(Duration::from_millis(33)).map(|_| Message::SpeedAnimTick));
+        }
     }
     if app.power == PowerState::Connecting
         || app.testing_all

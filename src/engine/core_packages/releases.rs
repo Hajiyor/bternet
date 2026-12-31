@@ -73,7 +73,13 @@ fn expected_asset(id: EngineId, name: &str) -> bool {
                 && name.ends_with("-windows-amd64.zip")
                 && !name.contains("legacy")
         }
-        EngineId::Zurvan => name == "zurvan-windows-amd64.zip",
+        EngineId::Zurvan => matches!(
+            name.as_str(),
+            "zurvan-windows-amd64.zip"
+                | "zurvan-windows-x86_64.zip"
+                | "zurvan-windows-amd64.exe"
+                | "zurvan-windows-x86_64.exe"
+        ),
         EngineId::MasterDns => name == "masterdnsvpn_client_windows_amd64.zip",
         EngineId::VayDns => matches!(
             name.as_str(),
@@ -284,6 +290,48 @@ async fn bytes(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<
     Ok(content)
 }
 
+/// Query the latest published version tag for a manageable core without downloading it.
+pub async fn check_latest(
+    id: EngineId,
+    socks: Option<u16>,
+    use_windows_proxy: bool,
+) -> Result<String> {
+    if system_managed(id) {
+        return Err(Error::Other("Managed by Windows / WinGet".into()));
+    }
+    let client = crate::net::http::client(
+        Duration::from_secs(20),
+        socks,
+        use_windows_proxy,
+        trusted_redirects(),
+    )?;
+    if id == EngineId::Dnstt {
+        return Ok(package(&client, id).await?.version);
+    }
+    let repos = repositories(id);
+    if repos.is_empty() {
+        return Err(Error::Other("No release repository configured".into()));
+    }
+    let mut failure = None;
+    for &repo in repos {
+        match bytes(
+            &client,
+            &format!("https://api.github.com/repos/{repo}/releases/latest"),
+            2 * 1024 * 1024,
+        )
+        .await
+        {
+            Ok(metadata) => {
+                if let Ok(release) = serde_json::from_slice::<GithubRelease>(&metadata) {
+                    return Ok(release.tag_name);
+                }
+            }
+            Err(error) => failure = Some(error),
+        }
+    }
+    Err(failure.unwrap_or_else(|| Error::Other("Could not check latest release".into())))
+}
+
 pub async fn install(
     binaries: &BinaryManager,
     id: EngineId,
@@ -392,6 +440,9 @@ async fn extract_package<'a>(
                 let direct = file.eq_ignore_ascii_case(&stem);
                 let alternate = file == filename
                     && match id {
+                        EngineId::Zurvan => {
+                            stem.starts_with("zurvan") && stem.ends_with(".exe")
+                        }
                         EngineId::MasterDns => {
                             stem.starts_with("masterdnsvpn_client_") && stem.ends_with(".exe")
                         }

@@ -39,8 +39,8 @@ const SERVER: &str = "speed.cloudflare.com";
 const DOWNLOAD: &str = "https://speed.cloudflare.com/__down";
 const UPLOAD: &str = "https://speed.cloudflare.com/__up";
 const PINGS: usize = 6;
-const DOWNLOAD_SIZES: &[usize] = &[100_000, 1_000_000, 5_000_000, 10_000_000];
-const UPLOAD_SIZES: &[usize] = &[100_000, 1_000_000, 3_000_000];
+const DOWNLOAD_SIZES: &[usize] = &[250_000, 2_000_000, 10_000_000, 25_000_000];
+const UPLOAD_SIZES: &[usize] = &[100_000, 250_000, 500_000, 1_000_000, 2_000_000, 4_000_000];
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,9 +191,9 @@ pub async fn run(
     let upload = measure_upload(&client, UPLOAD, UPLOAD_SIZES, &mut result, &progress).await;
     if download.is_err() && upload.is_err() {
         latency?;
+        download?;
+        upload?;
     }
-    download?;
-    upload?;
     Ok(result)
 }
 
@@ -282,10 +282,11 @@ async fn measure_download(
     result: &mut SpeedResult,
     progress: &impl Fn(SpeedProgress),
 ) -> Result<()> {
-    tick(progress, Phase::Download, None, None);
+    tick(progress, Phase::Download, Some(0.0), Some(result));
+    let phase_start = Instant::now();
     for &size in sizes {
         let start = Instant::now();
-        match download_sample(client, url, size, start, progress).await {
+        match download_sample(client, url, size, start, result, progress).await {
             Ok((received, response_ms)) => {
                 result.ping_ms.get_or_insert(response_ms);
                 result.download_mbps = Some(mbps(received, start));
@@ -296,7 +297,9 @@ async fn measure_download(
                     result.download_mbps,
                     Some(result),
                 );
-                if start.elapsed() >= Duration::from_secs(2) {
+                if start.elapsed() >= Duration::from_secs(3)
+                    || phase_start.elapsed() >= Duration::from_secs(8)
+                {
                     break;
                 }
             }
@@ -312,6 +315,7 @@ async fn download_sample(
     url: &str,
     size: usize,
     start: Instant,
+    result: &mut SpeedResult,
     progress: &impl Fn(SpeedProgress),
 ) -> Result<(usize, f64)> {
     let mut response = client
@@ -331,8 +335,10 @@ async fn download_sample(
                 "Cloudflare sent more bytes than requested".into(),
             ));
         }
-        if last_tick.elapsed() >= Duration::from_millis(100) {
-            tick(progress, Phase::Download, Some(mbps(received, start)), None);
+        if last_tick.elapsed() >= Duration::from_millis(75) {
+            let current = mbps(received, start);
+            result.download_mbps = Some(current);
+            tick(progress, Phase::Download, Some(current), Some(result));
             last_tick = Instant::now();
         }
     }
@@ -351,7 +357,8 @@ async fn measure_upload(
     result: &mut SpeedResult,
     progress: &impl Fn(SpeedProgress),
 ) -> Result<()> {
-    tick(progress, Phase::Upload, None, None);
+    tick(progress, Phase::Upload, Some(0.0), Some(result));
+    let phase_start = Instant::now();
     for &size in sizes {
         let start = Instant::now();
         match upload_sample(client, url, size).await {
@@ -359,7 +366,9 @@ async fn measure_upload(
                 result.upload_mbps = Some(mbps(size, start));
                 result.upload_bytes = Some(size);
                 tick(progress, Phase::Upload, result.upload_mbps, Some(result));
-                if start.elapsed() >= Duration::from_secs(2) {
+                if start.elapsed() >= Duration::from_secs(3)
+                    || phase_start.elapsed() >= Duration::from_secs(8)
+                {
                     break;
                 }
             }

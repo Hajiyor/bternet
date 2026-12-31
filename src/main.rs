@@ -48,6 +48,60 @@ fn load_window_icon() -> Option<window::Icon> {
     window::icon::from_rgba(rgba, size, size).ok()
 }
 
+fn open_main_window(app: &mut App) -> Task<Message> {
+    let width = if app.wants_landscape() {
+        app.width_anim = 1.0;
+        app.width_anim_start = None;
+        WIN_W + SIDEBAR_W
+    } else {
+        app.width_anim = 0.0;
+        app.width_anim_start = None;
+        WIN_W
+    };
+    let (main_id, open_main) = window::open(window::Settings {
+        size: Size::new(width, WIN_H),
+        resizable: false,
+        decorations: false,
+        transparent: true,
+        exit_on_close_request: false,
+        icon: load_window_icon(),
+        position: window::Position::Centered,
+        ..Default::default()
+    });
+    app.main_window_id = Some(main_id);
+    open_main.map(Message::WindowOpened)
+}
+
+#[cfg(windows)]
+fn trim_working_set() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessWorkingSetSize(h: isize, min: usize, max: usize) -> i32;
+    }
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+fn close_main_to_tray(app: &mut App) -> Task<Message> {
+    if let Some(mid) = app.main_window_id.take() {
+        Task::batch([
+            window::close(mid),
+            Task::perform(
+                async {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    #[cfg(windows)]
+                    trim_working_set();
+                },
+                |_| Message::TrayPollTick,
+            ),
+        ])
+    } else {
+        Task::none()
+    }
+}
+
 pub fn main() -> iced::Result {
     // Handle elevated DNS helper invocation before initializing any GUI.
     #[cfg(windows)]
@@ -56,6 +110,10 @@ pub fn main() -> iced::Result {
     }
 
     // Hardware-accelerated GPU rendering (wgpu/DX12) for silky-smooth zero-lag UI.
+    // Prefer low-power GPU adapter to keep memory and power usage minimal.
+    if std::env::var_os("WGPU_POWER_PREFERENCE").is_none() {
+        std::env::set_var("WGPU_POWER_PREFERENCE", "low");
+    }
     #[cfg(windows)]
     sys::tun::wait_for_previous_instance();
 
@@ -84,27 +142,12 @@ pub fn main() -> iced::Result {
             if tun_elevated {
                 app.tun = true;
             }
-            let (main_id, open_main) = window::open(window::Settings {
-                size: Size::new(WIN_W, WIN_H),
-                resizable: false,
-                decorations: false,
-                transparent: true,
-                exit_on_close_request: false,
-                icon: load_window_icon(),
-                position: window::Position::Centered,
-                ..Default::default()
-            });
-            app.main_window_id = Some(main_id);
-
-            let mut boot_tasks = vec![
-                open_main.map(Message::WindowOpened),
-                Task::perform(
-                    async move { net::publicip::lookup(None).await.ok() },
-                    Message::PublicIpFetched,
-                ),
-            ];
-            if (app.start_hidden || start_hidden_arg) && !tun_elevated {
-                boot_tasks.push(window::change_mode(main_id, window::Mode::Hidden));
+            let mut boot_tasks = vec![Task::perform(
+                async move { net::publicip::lookup(None).await.ok() },
+                Message::PublicIpFetched,
+            )];
+            if !((app.start_hidden || start_hidden_arg) && !tun_elevated) {
+                boot_tasks.push(open_main_window(&mut app));
             }
             if (app.auto_connect || tun_elevated) && app.selected_config().is_some() {
                 boot_tasks.push(update(&mut app, Message::TogglePower));
@@ -743,6 +786,8 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                     window::minimize(mid, false),
                     window::gain_focus(mid),
                 ]));
+            } else {
+                tasks.push(open_main_window(app));
             }
             return Task::batch(tasks);
         }
@@ -776,10 +821,10 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             }
         }
         Message::MinimizeWindow => {
+            if app.minimize_to_tray {
+                return close_main_to_tray(app);
+            }
             if let Some(mid) = app.main_window_id {
-                if app.minimize_to_tray {
-                    return window::change_mode(mid, window::Mode::Hidden);
-                }
                 return window::minimize(mid, true);
             }
         }
@@ -793,9 +838,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::HideToTray => {
             app.close_dialog_open = false;
-            if let Some(mid) = app.main_window_id {
-                return window::change_mode(mid, window::Mode::Hidden);
-            }
+            return close_main_to_tray(app);
         }
         Message::QuitApp => {
             app.close_dialog_open = false;

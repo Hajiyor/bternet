@@ -9,7 +9,7 @@
 [![Версия](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet/releases/tag/v0.0.0-beta)
 [![Платформа](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet/releases)
 [![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-1F2937?style=for-the-badge&logo=rust&logoColor=DEA584)](https://www.rust-lang.org/)
-[![UI](https://img.shields.io/badge/Iced_0.13-Low--RAM_Rust_UI-16A34A?style=for-the-badge)](https://iced.rs/)
+[![UI](https://img.shields.io/badge/Iced_0.13-GPU_%2B_Low--RAM_Tray-16A34A?style=for-the-badge)](https://iced.rs/)
 [![Лицензия](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge)](LICENSE)
 
 <p>
@@ -35,7 +35,7 @@
 
 | Категория | Возможности BterNet |
 | :--- | :--- |
-| ⚡ **Лёгкий клиент на Rust** | Без Electron и WebView2 — лёгкий рендеринг `tiny-skia`, мгновенный запуск и минимальное потребление ОЗУ |
+| ⚡ **Лёгкий клиент на Rust** | Без Electron и WebView2 — плавный 60fps UI на `wgpu`/DX12 с автоматическим освобождением ОЗУ при сворачивании в трей |
 | 🔗 **Цепочечный многоядерный движок** | Объединяйте пред-туннели (Pre-Stage), прокси-ядра и модификаторы протоколов в единый управляемый конвейер |
 | 🎨 **9 тем и настраиваемые акценты** | `BterNet`, `Тёмная`, `Карбон`, `Светлая`, `Латте`, `Полночь`, `Норд`, `Слива`, `Песок` — комфорт для глаз |
 | 🌍 **4 языка интерфейса + BiDi** | Полная поддержка **персидского (RTL)**, **английского**, **русского** и **китайского** языков со шрифтом Vazirmatn |

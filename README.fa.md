@@ -9,7 +9,7 @@
 [![نسخه](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet/releases/tag/v0.0.0-beta)
 [![پلتفرم](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet/releases)
 [![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-1F2937?style=for-the-badge&logo=rust&logoColor=DEA584)](https://www.rust-lang.org/)
-[![رابط کاربری](https://img.shields.io/badge/Iced_0.13-Low--RAM_Rust_UI-16A34A?style=for-the-badge)](https://iced.rs/)
+[![رابط کاربری](https://img.shields.io/badge/Iced_0.13-GPU_%2B_Low--RAM_Tray-16A34A?style=for-the-badge)](https://iced.rs/)
 [![لایسنس](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge)](LICENSE)
 
 <p>
@@ -35,7 +35,7 @@
 
 | بخش | امکانات BterNet |
 | :--- | :--- |
-| ⚡ **معماری سبک و کم‌مصرف با Rust** | بدون Electron و WebView2 — رندر سبک `tiny-skia`، اجرای آنی و مصرف حافظه‌ی بسیار پایین |
+| ⚡ **معماری سبک و روان با Rust** | بدون Electron و WebView2 — رابط ۶۰ فریم `wgpu`/DX12 با آزادسازی خودکار رم در حالت پس‌زمینه (System Tray) |
 | 🔗 **موتور چندهسته‌ای و زنجیره‌ای** | امکان ترکیب تانل‌های پیش‌مرحله (Pre-Stage)، هسته‌های پروکسی نهایی و ماژول‌های دورزدن DPI در یک زنجیره‌ی یکپارچه |
 | 🎨 **۹ تم اختصاصی + رنگ‌های تأکید** | تم‌های `بترنت`، `تیره`، `کربنی`، `روشن`، `لاته`، `نیمه‌شب`، `نورد`، `آلویی` و `شنی` با طراحی کم‌فشار برای چشم |
 | 🌍 **۴ زبان + راست‌به‌چپ واقعی** | پشتیبانی کامل از **فارسی (RTL دقیق)**، **انگلیسی**، **روسی** و **چینی** با فونت Vazirmatn و ایزوله‌سازی صحیح BiDi |

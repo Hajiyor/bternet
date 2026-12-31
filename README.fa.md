@@ -4,10 +4,10 @@
 
 # BterNet
 
-**کلاینت VPN چندهسته‌ای و زنجیره‌ای برای ویندوز — ساخته‌شده با Rust**
+**کلاینت VPN چندهسته‌ای و زنجیره‌ای — ساخته‌شده با Rust** *(نسخه‌ی ویندوز آماده • مک و اندروید در نقشه راه)*
 
-[![نسخه](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet-windows/releases/tag/v0.0.0-beta)
-[![پلتفرم](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet-windows/releases)
+[![نسخه](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet-client/releases/tag/v0.0.0-beta)
+[![پلتفرم](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet-client/releases)
 [![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-1F2937?style=for-the-badge&logo=rust&logoColor=DEA584)](https://www.rust-lang.org/)
 [![رابط کاربری](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-16A34A?style=for-the-badge)](https://iced.rs/)
 [![لایسنس](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge)](LICENSE)
@@ -94,11 +94,14 @@ flowchart LR
 
 ---
 
-## 📦 دانلود و اجرای سریع
+## 📦 دانلود و نصب
 
-1. فایل **`BterNet-0.0.0-beta-Windows-x64.zip`** را از بخش [**GitHub Releases**](https://github.com/Hajiyor/bternet-windows/releases) دانلود کنید.
-2. *(اختیاری)* سلامت فایل را با فایل `.sha256` کنار آن بررسی کنید.
-3. فایل فشرده را در یک پوشه اکسترکت کرده و **`BterNet.exe`** را اجرا کنید.
+بسته به نیازتان یکی از دو حالت را از [**GitHub Releases**](https://github.com/Hajiyor/bternet-client/releases) دانلود کنید:
+
+- **نسخه‌ی نصب‌کننده (پیشنهادی):** فایل **`BterNet-0.0.0-beta-Windows-x64-Setup.exe`** را دانلود و اجرا کنید تا برنامه همراه با میانبر منوی استارت، دسکتاپ و Uninstaller کامل نصب شود.
+- **نسخه‌ی پرتابل (ZIP فشرده):** فایل **`BterNet-0.0.0-beta-Windows-x64-Portable.zip`** را اکسترکت کرده و بدون نیاز به نصب، مستقیم **`BterNet.exe`** را اجرا کنید.
+
+*(اختیاری)* می‌توانید سلامت فایل‌ها را با فایل `.sha256` کنار هر نسخه بررسی کنید.
 
 ---
 
@@ -111,8 +114,8 @@ flowchart LR
 ### دستورات ساخت
 
 ```powershell
-git clone https://github.com/Hajiyor/bternet-windows.git
-cd bternet-windows
+git clone https://github.com/Hajiyor/bternet-client.git
+cd bternet-client
 cargo build --release
 ```
 

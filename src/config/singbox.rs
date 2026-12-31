@@ -296,15 +296,15 @@ mod tests {
         let s = spec(
             Protocol::Hysteria2,
             json!({
-                "addr": "tktktk.dc01subcmd.tr", "port": 8081,
-                "pass": "5VAUiVP8vu+WBXoQeKzrIb", "sni": "dc01subcmd.tr"
+                "addr": "hy2.example.com", "port": 8081,
+                "pass": "test-hy2-password", "sni": "example.com"
             }),
         );
         let r = build(&s, &lease(), "warn").unwrap();
         let ob = &r.json["outbounds"][0];
         assert_eq!(ob["type"], "hysteria2");
         assert_eq!(ob["tls"]["enabled"], true);
-        assert_eq!(ob["tls"]["server_name"], "dc01subcmd.tr");
+        assert_eq!(ob["tls"]["server_name"], "example.com");
     }
 
     #[test]

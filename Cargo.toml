@@ -2,7 +2,7 @@
 name = "betrnet-native"
 version = "0.0.0-beta"
 edition = "2021"
-description = "BterNet — 100% Pure Rust native Windows multi-core VPN client"
+description = "BterNet — Multi-core chainable VPN client for Windows"
 license = "GPL-3.0-or-later"
 
 [dependencies]

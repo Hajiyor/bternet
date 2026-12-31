@@ -5,13 +5,13 @@
 
 <img src="assets/icon.ico" alt="لوگوی BterNet" width="88" height="88" />
 
-# BterNet برای ویندوز
+# BterNet
 
-**کلاینت VPN چندهسته‌ای، زنجیره‌ای و ۱۰۰٪ بومی با زبان Rust و شتاب‌دهنده‌ی گرافیکی GPU برای ویندوز**
+**کلاینت VPN چندهسته‌ای و زنجیره‌ای برای ویندوز — ساخته‌شده با Rust**
 
 [![نسخه](https://img.shields.io/badge/release-v0.0.0--beta-00D4AA?style=for-the-badge&logo=github)](https://github.com/Hajiyor/bternet-windows/releases/tag/v0.0.0-beta)
 [![پلتفرم](https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Hajiyor/bternet-windows/releases)
-[![Rust](https://img.shields.io/badge/Rust-100%25_Native-DEA584?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-DEA584?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
 [![رابط کاربری](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-6366F1?style=for-the-badge)](https://iced.rs/)
 [![لایسنس](https://img.shields.io/badge/License-GPL--3.0-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -28,7 +28,7 @@
 ---
 
 > [!WARNING]
-> **نسخه‌ی بتای اولیه (`v0.0.0-beta`)** — این اولین نسخه‌ی بتای BterNet Native برای ویندوز است که با تمام خوبی‌ها و کم‌وکاستی‌هایش برای تست اولیه و دریافت بازخورد منتشر شده است.
+> **نسخه‌ی بتای اولیه (`v0.0.0-beta`)** — اولین نسخه‌ی بتای BterNet برای ویندوز جهت تست اولیه و دریافت بازخورد.
 
 ## ✨ چرا BterNet؟
 
@@ -38,7 +38,7 @@
 
 | بخش | امکانات BterNet |
 | :--- | :--- |
-| ⚡ **رابط ۱۰۰٪ بومی با Rust** | بدون Electron و بدون WebView2 — رندر سخت‌افزاری با `wgpu`/DX12، انیمیشن‌های روان و مصرف حافظه‌ی بسیار پایین |
+| ⚡ **معماری سبک با Rust** | بدون Electron و WebView2 — رندر سخت‌افزاری با `wgpu`/DX12، انیمیشن‌های روان و مصرف حافظه‌ی بسیار پایین |
 | 🔗 **موتور چندهسته‌ای و زنجیره‌ای** | امکان ترکیب تانل‌های پیش‌مرحله (Pre-Stage)، هسته‌های پروکسی نهایی و ماژول‌های دورزدن DPI در یک زنجیره‌ی یکپارچه |
 | 🎨 **۹ تم اختصاصی + رنگ‌های تأکید** | تم‌های `بترنت`، `تیره`، `کربنی`، `روشن`، `لاته`، `نیمه‌شب`، `نورد`، `آلویی` و `شنی` با طراحی کم‌فشار برای چشم |
 | 🌍 **۴ زبان + راست‌به‌چپ واقعی** | پشتیبانی کامل از **فارسی (RTL دقیق)**، **انگلیسی**، **روسی** و **چینی** با فونت Vazirmatn و ایزوله‌سازی صحیح BiDi |

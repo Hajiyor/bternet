@@ -5,13 +5,13 @@
 
 <img src="assets/icon.ico" alt="BterNet Logo" width="88" height="88" />
 
-# BterNet for Windows
+# BterNet
 
-**100% Pure Rust, GPU-Accelerated, Multi-Core & Chainable VPN Client for Windows**
+**Multi-core, chainable VPN client for Windows — built in Rust.**
 
 [![Version](https://img.shields.io/badge/release-v0.0.0--beta-00D4AA?style=for-the-badge&logo=github)](https://github.com/Hajiyor/bternet-windows/releases/tag/v0.0.0-beta)
 [![Platform](https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Hajiyor/bternet-windows/releases)
-[![Rust](https://img.shields.io/badge/Rust-100%25_Native-DEA584?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-DEA584?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-6366F1?style=for-the-badge)](https://iced.rs/)
 [![License](https://img.shields.io/badge/License-GPL--3.0-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -28,7 +28,7 @@
 ---
 
 > [!WARNING]
-> **Early Beta (`v0.0.0-beta`)** — This is the very first beta release of BterNet Native for Windows, shipped openly with all its strengths and rough edges for early testing and feedback. Expect rapid iteration!
+> **Early Beta (`v0.0.0-beta`)** — First public beta of BterNet for Windows, released openly for early testing and feedback. Expect rapid iteration.
 
 ## ✨ Why BterNet?
 
@@ -38,7 +38,7 @@ Most desktop VPN clients either wrap heavy Electron/WebView shells or lock you i
 
 | Area | What BterNet Delivers |
 | :--- | :--- |
-| ⚡ **Pure Rust Native UI** | Zero Electron, zero WebView2 bloat — hardware-accelerated `wgpu`/DX12 rendering, crisp animations, and low memory footprint |
+| ⚡ **Lightweight Rust Engine & UI** | Zero Electron, zero WebView2 overhead — hardware-accelerated `wgpu`/DX12 rendering, crisp animations, and low memory footprint |
 | 🔗 **Chainable Multi-Core Engine** | Combine pre-stage tunnels, terminal proxy cores, and protocol modifiers in a single supervised connection pipeline |
 | 🎨 **9 Themes & Custom Accents** | `BterNet`, `Dark`, `Carbon`, `Light`, `Latte`, `Midnight`, `Nord`, `Plum`, `Sand` — designed for low eye strain |
 | 🌍 **4 UI Languages + True BiDi** | Full **Persian (RTL)**, **English**, **Russian**, and **Chinese** support with Vazirmatn typography & proper BiDi isolation |

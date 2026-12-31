@@ -5,13 +5,13 @@
 
 <img src="assets/icon.ico" alt="Логотип BterNet" width="88" height="88" />
 
-# BterNet для Windows
+# BterNet
 
-**100% нативный многоядерный и цепочечный VPN-клиент на Rust с GPU-ускорением для Windows**
+**Многоядерный цепочечный VPN-клиент для Windows на Rust**
 
 [![Версия](https://img.shields.io/badge/release-v0.0.0--beta-00D4AA?style=for-the-badge&logo=github)](https://github.com/Hajiyor/bternet-windows/releases/tag/v0.0.0-beta)
 [![Платформа](https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Hajiyor/bternet-windows/releases)
-[![Rust](https://img.shields.io/badge/Rust-100%25_Native-DEA584?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-DEA584?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-6366F1?style=for-the-badge)](https://iced.rs/)
 [![Лицензия](https://img.shields.io/badge/License-GPL--3.0-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -28,7 +28,7 @@
 ---
 
 > [!WARNING]
-> **Ранняя бета-версия (`v0.0.0-beta`)** — это первый бета-релиз BterNet Native для Windows, опубликованный «как есть» со всеми достоинствами и шероховатостями для раннего тестирования и обратной связи.
+> **Ранняя бета-версия (`v0.0.0-beta`)** — первый бета-релиз BterNet для Windows для раннего тестирования и обратной связи.
 
 ## ✨ Почему BterNet?
 
@@ -38,7 +38,7 @@
 
 | Категория | Возможности BterNet |
 | :--- | :--- |
-| ⚡ **Нативный UI на Rust** | Никакого Electron и WebView2 — аппаратное ускорение `wgpu`/DX12, плавные анимации и минимальное потребление ОЗУ |
+| ⚡ **Лёгкий клиент на Rust** | Без Electron и WebView2 — аппаратное ускорение `wgpu`/DX12, плавные анимации и минимальное потребление ОЗУ |
 | 🔗 **Цепочечный многоядерный движок** | Объединяйте пред-туннели (Pre-Stage), прокси-ядра и модификаторы протоколов в единый управляемый конвейер |
 | 🎨 **9 тем и настраиваемые акценты** | `BterNet`, `Тёмная`, `Карбон`, `Светлая`, `Латте`, `Полночь`, `Норд`, `Слива`, `Песок` — комфорт для глаз |
 | 🌍 **4 языка интерфейса + BiDi** | Полная поддержка **персидского (RTL)**, **английского**, **русского** и **китайского** языков со шрифтом Vazirmatn |

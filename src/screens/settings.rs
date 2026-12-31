@@ -983,7 +983,7 @@ fn view_section_body<'a>(
             column![
                 container(
                     column![
-                        mono("BterNet Native v0.0.0-beta", 13.5, p.chip_tx),
+                        mono("BterNet v0.0.0-beta", 13.5, p.chip_tx),
                         txt_for(lang, tr.about_tagline, 11.0, Weight::Normal, p.text),
                         txt_for(lang, tr.about_license, 10.0, Weight::Normal, p.muted),
                         row![

@@ -56,3 +56,33 @@ Name: "{autodesktop}\BterNet"; Filename: "{app}\BterNet.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\BterNet.exe"; Description: "{cm:LaunchProgram,BterNet}"; Flags: nowait postinstall skipifsilent shellexec
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: string;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    { Always remove Windows autostart entry if present }
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'BterNet');
+    RegDeleteValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Run', 'BterNet');
+
+    { Optionally remove all user configs, settings, and managed cores }
+    DataDir := ExpandConstant('{userappdata}\BterNet');
+    if DirExists(DataDir) and (not UninstallSilent) then
+    begin
+      if MsgBox(
+        'Do you also want to completely remove your saved BterNet configs, settings, and downloaded cores?' + #13#10 + DataDir,
+        mbConfirmation,
+        MB_YESNO or MB_DEFBUTTON2
+      ) = IDYES then
+      begin
+        DelTree(DataDir, True, True, True);
+      end;
+    end;
+  end;
+end;

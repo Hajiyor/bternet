@@ -995,7 +995,7 @@ fn view_section_body<'a>(
                                 p.text
                             ))
                             .padding(Padding::from([s(5.0), s(10.0)]))
-                            .on_press(Message::OpenUrl("https://github.com/Hajiyor/bternet-client/issues"))
+                            .on_press(Message::OpenUrl("https://github.com/Hajiyor/bternet/issues"))
                             .style(ghost_btn_style(p, 8.0)),
                             button(txt_for(
                                 lang,

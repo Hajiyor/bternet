@@ -6,8 +6,8 @@
 
 **Multi-core, chainable VPN client — built in Rust.** *(Windows available now • macOS & Android planned)*
 
-[![Version](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet-client/releases/tag/v0.0.0-beta)
-[![Platform](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet-client/releases)
+[![Version](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet/releases/tag/v0.0.0-beta)
+[![Platform](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet/releases)
 [![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-1F2937?style=for-the-badge&logo=rust&logoColor=DEA584)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-16A34A?style=for-the-badge)](https://iced.rs/)
 [![License](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge)](LICENSE)
@@ -96,7 +96,7 @@ flowchart LR
 
 ## 📦 Download & Quick Start
 
-Choose your preferred format from [**GitHub Releases**](https://github.com/Hajiyor/bternet-client/releases):
+Choose your preferred format from [**GitHub Releases**](https://github.com/Hajiyor/bternet/releases):
 
 - **Installer (Recommended):** Download **`BterNet-0.0.0-beta-Windows-x64-Setup.exe`** and run it to install BterNet with Start Menu & Desktop shortcuts and a clean uninstaller.
 - **Portable (ZIP):** Download **`BterNet-0.0.0-beta-Windows-x64-Portable.zip`**, extract anywhere, and run **`BterNet.exe`** — no installation required.
@@ -114,8 +114,8 @@ Choose your preferred format from [**GitHub Releases**](https://github.com/Hajiy
 ### Compile
 
 ```powershell
-git clone https://github.com/Hajiyor/bternet-client.git
-cd bternet-client
+git clone https://github.com/Hajiyor/bternet.git
+cd bternet
 cargo build --release
 ```
 

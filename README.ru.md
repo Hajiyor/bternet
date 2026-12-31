@@ -6,8 +6,8 @@
 
 **Многоядерный цепочечный VPN-клиент на Rust** *(Windows доступен сейчас • macOS и Android в планах)*
 
-[![Версия](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet-client/releases/tag/v0.0.0-beta)
-[![Платформа](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet-client/releases)
+[![Версия](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet/releases/tag/v0.0.0-beta)
+[![Платформа](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet/releases)
 [![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-1F2937?style=for-the-badge&logo=rust&logoColor=DEA584)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-16A34A?style=for-the-badge)](https://iced.rs/)
 [![Лицензия](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge)](LICENSE)
@@ -96,7 +96,7 @@ flowchart LR
 
 ## 📦 Скачивание и установка
 
-Выберите удобный формат на странице [**GitHub Releases**](https://github.com/Hajiyor/bternet-client/releases):
+Выберите удобный формат на странице [**GitHub Releases**](https://github.com/Hajiyor/bternet/releases):
 
 - **Установщик (Рекомендуется):** скачайте **`BterNet-0.0.0-beta-Windows-x64-Setup.exe`** и запустите для полноценной установки с ярлыками и деинсталлятором.
 - **Портативная версия (ZIP):** скачайте **`BterNet-0.0.0-beta-Windows-x64-Portable.zip`**, распакуйте в любую папку и запустите **`BterNet.exe`** без установки.
@@ -114,8 +114,8 @@ flowchart LR
 ### Компиляция
 
 ```powershell
-git clone https://github.com/Hajiyor/bternet-client.git
-cd bternet-client
+git clone https://github.com/Hajiyor/bternet.git
+cd bternet
 cargo build --release
 ```
 

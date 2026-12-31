@@ -16,6 +16,7 @@ pub fn popup_height_for(page: TrayPage) -> f32 {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
 pub enum TrayCmd {
     ShowWindow,
     TogglePopup(f64, f64), // physical (x, y) click position
@@ -175,26 +176,28 @@ pub fn init_tray() -> Option<TrayIcon> {
     Some(tray)
 }
 
+pub fn event_to_cmd(ev: TrayIconEvent) -> Option<TrayCmd> {
+    match ev {
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } => Some(TrayCmd::ShowWindow),
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Up,
+            position,
+            ..
+        } => Some(TrayCmd::TogglePopup(position.x, position.y)),
+        _ => None,
+    }
+}
+
 pub fn poll_events() -> Vec<TrayCmd> {
     let mut cmds = Vec::new();
     while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-        match ev {
-            TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } => {
-                cmds.push(TrayCmd::ShowWindow);
-            }
-            TrayIconEvent::Click {
-                button: MouseButton::Right,
-                button_state: MouseButtonState::Up,
-                position,
-                ..
-            } => {
-                cmds.push(TrayCmd::TogglePopup(position.x, position.y));
-            }
-            _ => {}
+        if let Some(cmd) = event_to_cmd(ev) {
+            cmds.push(cmd);
         }
     }
     cmds

@@ -31,11 +31,11 @@ use engine::logbus::LogLevel;
 use share_links::{classify_paste, parse_many, PasteKind, StoredConfig};
 use state::{
     App, CloseBehavior, DnsTunnelPreset, Message, PowerState, SavedDnsProfile, SpeedPhase,
-    SpeedProviderChoice, SubscriptionItem, Tab, TrayPage, VpnSubTab, DNS_PRESETS,
+    SpeedProviderChoice, SubscriptionItem, Tab, TrayPage, UpdateState, VpnSubTab, DNS_PRESETS,
 };
 use sys::dns::AdapterScope;
 use sys::proxy::ProxyMode;
-use theme::{divider, s, txt, ui_font, AccentName, Palette, ThemeName, SIDEBAR_W, WIN_H, WIN_W};
+use theme::{divider, s, ui_font, AccentName, Palette, ThemeName, SIDEBAR_W, WIN_H, WIN_W};
 use tray::{TrayCmd, TRAY_WIN_TITLE, TRAY_WIN_W};
 
 const FONT_VAZIR_REGULAR: &[u8] = include_bytes!("../assets/fonts/Vazirmatn-Regular.ttf");
@@ -726,6 +726,58 @@ fn start_ping_batch(app: &mut App, ids: Vec<String>) -> Task<Message> {
     dispatch_next_ping_chunk(app)
 }
 
+fn handle_tray_cmd(app: &mut App, cmd: TrayCmd) -> Task<Message> {
+    match cmd {
+        TrayCmd::ShowWindow => update(app, Message::TrayOpenMainWindow),
+        TrayCmd::TogglePopup(x, y) => {
+            if let Some(tid) = app.tray_window_id.take() {
+                window::close(tid)
+            } else {
+                let h = tray::popup_height_for(TrayPage::Main);
+                let pos = tray::compute_popup_position(TRAY_WIN_W, h, x, y);
+                app.tray_page = TrayPage::Main;
+                app.tray_search.clear();
+                app.tray_opened_at = Some(Instant::now());
+                let (tid, open_task) = window::open(window::Settings {
+                    size: Size::new(TRAY_WIN_W, h),
+                    position: window::Position::Specific(pos),
+                    resizable: false,
+                    decorations: false,
+                    transparent: true,
+                    level: window::Level::AlwaysOnTop,
+                    exit_on_close_request: false,
+                    ..Default::default()
+                });
+                app.tray_window_id = Some(tid);
+                open_task.map(Message::WindowOpened)
+            }
+        }
+    }
+}
+
+fn tray_event_subscription() -> iced::futures::stream::BoxStream<'static, Message> {
+    use iced::futures::{SinkExt, StreamExt};
+    iced::stream::channel(16, |mut output| async move {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TrayCmd>();
+        std::thread::spawn(move || {
+            let receiver = tray_icon::TrayIconEvent::receiver();
+            while let Ok(ev) = receiver.recv() {
+                if let Some(cmd) = tray::event_to_cmd(ev) {
+                    if tx.send(cmd).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        while let Some(cmd) = rx.recv().await {
+            if output.send(Message::TrayCommand(cmd)).await.is_err() {
+                break;
+            }
+        }
+    })
+    .boxed()
+}
+
 fn update(app: &mut App, message: Message) -> Task<Message> {
     match message {
         Message::WindowOpened(id) => {
@@ -855,40 +907,11 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             ]);
         }
         Message::ShutdownDone => return iced::exit(),
+        Message::TrayCommand(cmd) => return handle_tray_cmd(app, cmd),
         Message::TrayPollTick => {
             let cmds = tray::poll_events();
-            let mut tasks = Vec::new();
-            for cmd in cmds {
-                match cmd {
-                    TrayCmd::ShowWindow => {
-                        tasks.push(update(app, Message::TrayOpenMainWindow));
-                    }
-                    TrayCmd::TogglePopup(x, y) => {
-                        if let Some(tid) = app.tray_window_id.take() {
-                            tasks.push(window::close(tid));
-                        } else {
-                            let h = tray::popup_height_for(TrayPage::Main);
-                            let pos = tray::compute_popup_position(TRAY_WIN_W, h, x, y);
-                            app.tray_page = TrayPage::Main;
-                            app.tray_search.clear();
-                            app.tray_opened_at = Some(Instant::now());
-                            let (tid, open_task) = window::open(window::Settings {
-                                size: Size::new(TRAY_WIN_W, h),
-                                position: window::Position::Specific(pos),
-                                resizable: false,
-                                decorations: false,
-                                transparent: true,
-                                level: window::Level::AlwaysOnTop,
-                                exit_on_close_request: false,
-                                ..Default::default()
-                            });
-                            app.tray_window_id = Some(tid);
-                            tasks.push(open_task.map(Message::WindowOpened));
-                        }
-                    }
-                }
-            }
-            if !tasks.is_empty() {
+            if !cmds.is_empty() {
+                let tasks: Vec<_> = cmds.into_iter().map(|c| handle_tray_cmd(app, c)).collect();
                 return Task::batch(tasks);
             }
         }
@@ -2389,12 +2412,35 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.save_settings();
         }
         Message::SocksPortChanged(v) => {
-            app.socks_port = v;
-            app.save_settings();
+            app.draft_socks_port = v.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
         }
         Message::HttpPortChanged(v) => {
-            app.http_port = v;
-            app.save_settings();
+            app.draft_http_port = v.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
+        }
+        Message::SavePorts => {
+            let tr = i18n::strings(app.lang);
+            let socks = app.draft_socks_port.trim().parse::<u16>().ok().filter(|&p| p >= 1);
+            let http = app.draft_http_port.trim().parse::<u16>().ok().filter(|&p| p >= 1);
+            match (socks, http) {
+                (Some(sp), Some(hp)) if sp == hp => {
+                    app.show_toast(tr.proxy_ports_duplicate, true);
+                }
+                (Some(sp), Some(hp)) => {
+                    app.socks_port = sp.to_string();
+                    app.http_port = hp.to_string();
+                    app.draft_socks_port = app.socks_port.clone();
+                    app.draft_http_port = app.http_port.clone();
+                    app.save_settings();
+                    if app.power == PowerState::On {
+                        app.show_toast(tr.proxy_ports_saved_reconnect_toast, false);
+                    } else {
+                        app.show_toast(tr.proxy_ports_saved_toast, false);
+                    }
+                }
+                _ => {
+                    app.show_toast(tr.proxy_ports_invalid, true);
+                }
+            }
         }
         Message::SubHoursChanged(v) => {
             app.sub_hours = v;
@@ -2427,7 +2473,11 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::ResetPortsDefault => {
             app.socks_port = "10808".into();
             app.http_port = "10809".into();
+            app.draft_socks_port = "10808".into();
+            app.draft_http_port = "10809".into();
             app.save_settings();
+            let tr = i18n::strings(app.lang);
+            app.show_toast(tr.proxy_ports_saved_toast, false);
         }
         Message::OpenUrl(url) => {
             #[cfg(windows)]
@@ -2439,6 +2489,106 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                     .spawn();
             }
         }
+        Message::OpenUrlString(url) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("cmd")
+                    .args(["/c", "start", "", &url])
+                    .creation_flags(0x0800_0000)
+                    .spawn();
+            }
+            let _ = url;
+        }
+        Message::CheckForUpdates => {
+            if matches!(
+                app.update_state,
+                UpdateState::Checking | UpdateState::Downloading(_) | UpdateState::Applying
+            ) {
+                return Task::none();
+            }
+            app.update_state = UpdateState::Checking;
+            let socks = (app.power == PowerState::On)
+                .then(|| {
+                    app.endpoints
+                        .as_ref()
+                        .and_then(|e| e.socks.as_ref().map(|s| s.port))
+                })
+                .flatten();
+            return Task::perform(
+                async move {
+                    net::updater::check_for_updates(socks)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::UpdateChecked,
+            );
+        }
+        Message::UpdateChecked(res) => match res {
+            Ok(net::updater::UpdateCheckOutcome::UpToDate(_)) => {
+                app.update_state = UpdateState::UpToDate;
+                let tr = i18n::strings(app.lang);
+                app.show_toast(tr.about_update_uptodate, false);
+            }
+            Ok(net::updater::UpdateCheckOutcome::Available(info)) => {
+                app.update_state = UpdateState::Available(info);
+            }
+            Err(err) => {
+                app.update_state = UpdateState::Error(err.clone());
+                app.show_toast(err, true);
+            }
+        },
+        Message::DownloadAndInstallUpdate => {
+            let info = match &app.update_state {
+                UpdateState::Available(info) => info.clone(),
+                _ => return Task::none(),
+            };
+            app.update_state = UpdateState::Downloading(info.clone());
+            let socks = (app.power == PowerState::On)
+                .then(|| {
+                    app.endpoints
+                        .as_ref()
+                        .and_then(|e| e.socks.as_ref().map(|s| s.port))
+                })
+                .flatten();
+            return Task::perform(
+                async move {
+                    net::updater::download_update(&info, socks)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::UpdateDownloaded,
+            );
+        }
+        Message::UpdateDownloaded(res) => match res {
+            Ok((path, asset)) => {
+                app.update_state = UpdateState::Applying;
+                let close_tray = app
+                    .tray_window_id
+                    .take()
+                    .map(window::close)
+                    .unwrap_or_else(Task::none);
+                let core = app.core.clone();
+                return Task::batch([
+                    close_tray,
+                    Task::perform(
+                        async move {
+                            core.shutdown().await;
+                            net::updater::launch_apply_helper(&path, &asset)
+                                .map_err(|e| e.to_string())
+                        },
+                        |res| match res {
+                            Ok(()) => Message::ShutdownDone,
+                            Err(e) => Message::UpdateChecked(Err(e)),
+                        },
+                    ),
+                ]);
+            }
+            Err(err) => {
+                app.update_state = UpdateState::Error(err.clone());
+                app.show_toast(err, true);
+            }
+        },
         Message::RequestResetSettings => {
             app.reset_confirm_open = true;
         }
@@ -2454,6 +2604,8 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.preferred_core = None;
             app.socks_port = "10808".into();
             app.http_port = "10809".into();
+            app.draft_socks_port = "10808".into();
+            app.draft_http_port = "10809".into();
             app.sub_hours = "6".into();
             app.tun_stack = "mixed".into();
             app.tun_mtu = "1500".into();
@@ -2473,8 +2625,15 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
 
 fn subscription(app: &App) -> Subscription<Message> {
     let mut subs = vec![
-        iced::time::every(Duration::from_millis(60)).map(|_| Message::TrayPollTick),
-        window::events().map(|(id, ev)| Message::WindowEvent(id, ev)),
+        Subscription::run(tray_event_subscription),
+        iced::event::listen_with(|event, _status, id| match event {
+            iced::Event::Window(
+                ev @ (window::Event::CloseRequested
+                | window::Event::Closed
+                | window::Event::Unfocused),
+            ) => Some(Message::WindowEvent(id, ev)),
+            _ => None,
+        }),
     ];
     if app.tray_window_id.is_some() {
         subs.push(iced::keyboard::on_key_press(|key, _| {
@@ -2576,7 +2735,7 @@ fn view(app: &App, id: window::Id) -> Element<'_, Message> {
     if let Some((msg, is_err)) = &app.toast_msg {
         let tone = if *is_err { p.red } else { p.accent };
         let toast_pill = container(
-            txt(msg, 11.5, Weight::Semibold, tone),
+            theme::txt_for(app.lang, msg, 11.5, Weight::Semibold, tone),
         )
         .padding(Padding::from([s(8.0), s(16.0)]))
         .style(move |_| container::Style {

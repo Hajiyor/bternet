@@ -14,6 +14,7 @@ use crate::engine::{EngineId, Protocol, TrafficStats};
 use crate::net::dns_probe::ResolverScanResult;
 use crate::net::publicip::PublicIp;
 use crate::net::speedtest::SpeedResult;
+use crate::net::updater::{UpdateAsset, UpdateCheckOutcome, UpdateInfo};
 use crate::share_links::StoredConfig;
 use crate::storage;
 use crate::sys::proxy::ProxyMode;
@@ -68,6 +69,17 @@ pub enum PowerState {
 pub enum SpeedProviderChoice {
     Cloudflare,
     Ookla,
+}
+
+#[derive(Debug, Clone)]
+pub enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(UpdateInfo),
+    Downloading(UpdateInfo),
+    Applying,
+    Error(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -432,11 +444,16 @@ pub struct App {
     pub auto_sub: bool,
     pub socks_port: String,
     pub http_port: String,
+    pub draft_socks_port: String,
+    pub draft_http_port: String,
     pub sub_hours: String,
 
     // Logs
     pub logs_open: bool,
     pub logs: Vec<LogLine>,
+
+    // App Auto-Updater
+    pub update_state: UpdateState,
 
     pub logo: image::Handle,
 }
@@ -596,12 +613,16 @@ impl App {
             lan_sharing: saved_settings.lan_sharing,
             http_proxy_enabled: saved_settings.http_proxy_enabled,
             auto_sub: saved_settings.auto_sub,
-            socks_port: saved_settings.socks_port,
-            http_port: saved_settings.http_port,
+            socks_port: saved_settings.socks_port.clone(),
+            http_port: saved_settings.http_port.clone(),
+            draft_socks_port: saved_settings.socks_port,
+            draft_http_port: saved_settings.http_port,
             sub_hours: saved_settings.sub_hours,
 
             logs_open: false,
             logs: initial_logs,
+
+            update_state: UpdateState::Idle,
 
             logo: image::Handle::from_bytes(LOGO_BYTES),
         }
@@ -696,6 +717,7 @@ pub enum Message {
     QuitApp,
     ShutdownDone,
     TrayPollTick,
+    TrayCommand(crate::tray::TrayCmd),
 
     // Navigation & animation
     SelectTab(Tab),
@@ -856,8 +878,14 @@ pub enum Message {
     ToggleAutoSub,
     SocksPortChanged(String),
     HttpPortChanged(String),
+    SavePorts,
     SubHoursChanged(String),
     OpenUrl(&'static str),
+    OpenUrlString(String),
+    CheckForUpdates,
+    UpdateChecked(Result<UpdateCheckOutcome, String>),
+    DownloadAndInstallUpdate,
+    UpdateDownloaded(Result<(std::path::PathBuf, UpdateAsset), String>),
     RequestResetSettings,
     CancelResetSettings,
     ResetSettings,

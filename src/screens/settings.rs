@@ -10,13 +10,15 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use crate::engine::{core_packages, EngineId};
 use crate::i18n;
 use crate::icons;
+use crate::net::updater;
 use crate::state::{
-    App, CloseBehavior, LangChoice, Message, SettingsSection, Tab, VpnSubTab,
+    App, CloseBehavior, LangChoice, Message, SettingsSection, Tab, UpdateState, VpnSubTab,
 };
 use crate::sys::proxy::ProxyMode;
 use crate::theme::{
-    bidi_for, card2_style, card_style, divider, ghost_btn_style, input_style, mix_srgb, mono, s,
-    scroll_style, txt_for, ui_font, vscroll_dir, with_alpha, AccentName, Palette, ThemeName,
+    bidi_for, card2_style, card_style, divider, ghost_btn_style, input_style, mix_srgb, mono,
+    primary_btn_style, s, scroll_style, txt_for, ui_font, vscroll_dir, with_alpha, AccentName,
+    Palette, ThemeName,
 };
 
 pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
@@ -269,11 +271,6 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                         width: 1.0,
                         radius: s(13.0).into(),
                     },
-                    shadow: iced::Shadow {
-                        color: with_alpha(Color::BLACK, if p.is_dark { 0.14 } else { 0.05 }),
-                        offset: iced::Vector::new(0.0, s(3.0)),
-                        blur_radius: s(10.0),
-                    },
                     ..Default::default()
                 }),
         );
@@ -355,7 +352,12 @@ fn section_summary(app: &App, sec: SettingsSection) -> String {
                 tr.sub_off.into()
             }
         }
-        SettingsSection::About => "v0.0.0-beta".into(),
+        SettingsSection::About => match &app.update_state {
+            UpdateState::Available(_) => {
+                format!("v{} · {}", updater::CURRENT_VERSION, tr.about_update_badge_new)
+            }
+            _ => format!("v{}", updater::CURRENT_VERSION),
+        },
     }
 }
 
@@ -755,7 +757,14 @@ fn view_section_body<'a>(
                     .width(Length::Fill)
                     .align_x(align_h),
                     stack_row,
-                    port_row(lang, p, tr.conn_tun_mtu, &app.tun_mtu, Message::TunMtuChanged),
+                    port_row(
+                        lang,
+                        p,
+                        tr.conn_tun_mtu,
+                        &app.tun_mtu,
+                        Message::TunMtuChanged,
+                        None,
+                    ),
                     container(txt_for(
                         lang,
                         tr.conn_log_level,
@@ -872,6 +881,67 @@ fn view_section_body<'a>(
                 );
             }
 
+            let ports_dirty =
+                app.draft_socks_port != app.socks_port || app.draft_http_port != app.http_port;
+            let save_btn: Element<'a, Message> = if ports_dirty {
+                button(txt_for(
+                    lang,
+                    tr.proxy_save_ports_btn,
+                    10.5,
+                    Weight::Bold,
+                    p.on_accent,
+                ))
+                .padding(Padding::from([s(6.0), s(13.0)]))
+                .on_press(Message::SavePorts)
+                .style(primary_btn_style(p, 8.0))
+                .into()
+            } else {
+                container(txt_for(
+                    lang,
+                    tr.proxy_ports_saved_btn,
+                    10.2,
+                    Weight::Semibold,
+                    p.chip_tx,
+                ))
+                .padding(Padding::from([s(5.5), s(11.0)]))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(p.chip_bg)),
+                    border: Border {
+                        color: p.chip_bd,
+                        width: 1.0,
+                        radius: s(8.0).into(),
+                    },
+                    ..Default::default()
+                })
+                .into()
+            };
+            let save_status_txt = txt_for(
+                lang,
+                if ports_dirty {
+                    tr.proxy_ports_unsaved
+                } else {
+                    tr.proxy_ports_saved_sub
+                },
+                10.2,
+                if ports_dirty {
+                    Weight::Semibold
+                } else {
+                    Weight::Normal
+                },
+                if ports_dirty { p.orange } else { p.muted },
+            );
+            let save_row_inner = if rtl {
+                row![save_btn, horizontal_space(), save_status_txt]
+            } else {
+                row![save_status_txt, horizontal_space(), save_btn]
+            }
+            .spacing(s(10.0))
+            .align_y(Alignment::Center);
+            let save_ports_card = container(save_row_inner)
+                .width(Length::Fill)
+                .padding(Padding::from([s(8.0), s(11.0)]))
+                .style(card2_style(p, 10.0));
+
             column![
                 container(
                     column![
@@ -895,8 +965,9 @@ fn view_section_body<'a>(
                     lang,
                     p,
                     tr.proxy_socks_port,
-                    &app.socks_port,
+                    &app.draft_socks_port,
                     Message::SocksPortChanged,
+                    Some(Message::SavePorts),
                 ),
                 toggle_row(
                     lang,
@@ -910,9 +981,11 @@ fn view_section_body<'a>(
                     lang,
                     p,
                     tr.proxy_http_port,
-                    &app.http_port,
+                    &app.draft_http_port,
                     Message::HttpPortChanged,
+                    Some(Message::SavePorts),
                 ),
+                save_ports_card,
                 action_row(
                     lang,
                     p,
@@ -948,6 +1021,7 @@ fn view_section_body<'a>(
                 tr.sub_interval_hours,
                 &app.sub_hours,
                 Message::SubHoursChanged,
+                None,
             ),
             action_row(
                 lang,
@@ -980,10 +1054,186 @@ fn view_section_body<'a>(
             .spacing(s(10.0))
             .align_y(Alignment::Center);
 
+            let update_card: Element<'a, Message> = {
+                let mut ucol = Column::new()
+                    .spacing(s(7.0))
+                    .align_x(align_x)
+                    .width(Length::Fill);
+
+                let header_info = column![
+                    txt_for(lang, tr.about_update_title, 11.8, Weight::Bold, p.text),
+                    txt_for(lang, tr.about_update_sub, 9.8, Weight::Normal, p.muted),
+                ]
+                .spacing(s(1.5))
+                .align_x(align_x);
+
+                let check_action: Element<'a, Message> = match &app.update_state {
+                    UpdateState::Checking => container(txt_for(
+                        lang,
+                        tr.about_update_checking,
+                        10.2,
+                        Weight::Semibold,
+                        p.chip_tx,
+                    ))
+                    .padding(Padding::from([s(5.5), s(10.0)]))
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(p.chip_bg)),
+                        border: Border {
+                            color: p.chip_bd,
+                            width: 1.0,
+                            radius: s(8.0).into(),
+                        },
+                        ..Default::default()
+                    })
+                    .into(),
+                    UpdateState::Downloading(_) => container(txt_for(
+                        lang,
+                        tr.about_update_downloading,
+                        10.0,
+                        Weight::Semibold,
+                        p.chip_tx,
+                    ))
+                    .padding(Padding::from([s(5.5), s(10.0)]))
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(p.chip_bg)),
+                        border: Border {
+                            color: p.chip_bd,
+                            width: 1.0,
+                            radius: s(8.0).into(),
+                        },
+                        ..Default::default()
+                    })
+                    .into(),
+                    UpdateState::Applying => container(txt_for(
+                        lang,
+                        tr.about_update_applying,
+                        10.0,
+                        Weight::Semibold,
+                        p.chip_tx,
+                    ))
+                    .padding(Padding::from([s(5.5), s(10.0)]))
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(p.chip_bg)),
+                        border: Border {
+                            color: p.chip_bd,
+                            width: 1.0,
+                            radius: s(8.0).into(),
+                        },
+                        ..Default::default()
+                    })
+                    .into(),
+                    _ => button(txt_for(
+                        lang,
+                        tr.about_update_check_btn,
+                        10.2,
+                        Weight::Semibold,
+                        p.chip_tx,
+                    ))
+                    .padding(Padding::from([s(5.5), s(11.0)]))
+                    .on_press(Message::CheckForUpdates)
+                    .style(ghost_btn_style(p, 8.0))
+                    .into(),
+                };
+
+                let top = if rtl {
+                    row![check_action, horizontal_space(), header_info]
+                } else {
+                    row![header_info, horizontal_space(), check_action]
+                }
+                .spacing(s(10.0))
+                .align_y(Alignment::Center);
+
+                ucol = ucol.push(top);
+
+                match &app.update_state {
+                    UpdateState::UpToDate => {
+                        ucol = ucol.push(
+                            container(txt_for(
+                                lang,
+                                tr.about_update_uptodate,
+                                10.2,
+                                Weight::Semibold,
+                                p.chip_tx,
+                            ))
+                            .padding(Padding::from([s(4.0), s(9.0)]))
+                            .style(move |_| container::Style {
+                                background: Some(Background::Color(p.chip_bg)),
+                                border: Border {
+                                    color: p.chip_bd,
+                                    width: 1.0,
+                                    radius: s(7.0).into(),
+                                },
+                                ..Default::default()
+                            }),
+                        );
+                    }
+                    UpdateState::Available(info) => {
+                        let size_suffix = info
+                            .asset
+                            .as_ref()
+                            .filter(|a| a.size > 0)
+                            .map(|a| format!(" · {:.1} MB", a.size as f64 / (1024.0 * 1024.0)))
+                            .unwrap_or_default();
+                        let ver_line =
+                            format!("{} — v{}{}", tr.about_update_available, info.version, size_suffix);
+                        ucol = ucol.push(txt_for(lang, ver_line, 10.6, Weight::Bold, p.chip_tx));
+
+                        if !info.notes.is_empty() {
+                            ucol = ucol.push(txt_for(
+                                lang,
+                                info.notes.clone(),
+                                9.6,
+                                Weight::Normal,
+                                p.muted,
+                            ));
+                        }
+
+                        let mut btns = row![].spacing(s(8.0)).align_y(Alignment::Center);
+                        if info.asset.is_some() {
+                            btns = btns.push(
+                                button(txt_for(
+                                    lang,
+                                    tr.about_update_install_btn,
+                                    10.4,
+                                    Weight::Bold,
+                                    p.on_accent,
+                                ))
+                                .padding(Padding::from([s(6.0), s(13.0)]))
+                                .on_press(Message::DownloadAndInstallUpdate)
+                                .style(primary_btn_style(p, 8.0)),
+                            );
+                        }
+                        btns = btns.push(
+                            button(txt_for(
+                                lang,
+                                tr.about_update_release_page,
+                                10.0,
+                                Weight::Semibold,
+                                p.text,
+                            ))
+                            .padding(Padding::from([s(5.5), s(10.0)]))
+                            .on_press(Message::OpenUrlString(info.html_url.clone()))
+                            .style(ghost_btn_style(p, 8.0)),
+                        );
+                        ucol = ucol.push(btns);
+                    }
+                    UpdateState::Error(err) => {
+                        ucol = ucol.push(txt_for(lang, err.clone(), 9.8, Weight::Normal, p.red));
+                    }
+                    _ => {}
+                }
+
+                container(ucol)
+                    .width(Length::Fill)
+                    .padding(s(10.0))
+                    .style(card2_style(p, 10.0))
+                    .into()
+            };
+
             column![
                 container(
                     column![
-                        mono("BterNet v0.0.0-beta", 13.5, p.chip_tx),
+                        mono(format!("BterNet v{}", updater::CURRENT_VERSION), 13.5, p.chip_tx),
                         txt_for(lang, tr.about_tagline, 11.0, Weight::Normal, p.text),
                         txt_for(lang, tr.about_license, 10.0, Weight::Normal, p.muted),
                         row![
@@ -1017,6 +1267,7 @@ fn view_section_body<'a>(
                 .width(Length::Fill)
                 .padding(s(12.0))
                 .style(card2_style(p, 10.0)),
+                update_card,
                 container(reset_row)
                     .width(Length::Fill)
                     .padding(s(10.0))
@@ -1441,14 +1692,18 @@ fn port_row<'a>(
     label: &'static str,
     value: &str,
     on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Option<Message>,
 ) -> Element<'a, Message> {
     let rtl = i18n::is_rtl(lang);
-    let input = text_input("", value)
+    let mut input = text_input("", value)
         .on_input(on_input)
         .width(Length::Fixed(s(92.0)))
         .size(s(11.5))
         .padding(Padding::from([s(5.5), s(9.0)]))
         .style(input_style(p));
+    if let Some(msg) = on_submit {
+        input = input.on_submit(msg);
+    }
     let lbl = txt_for(lang, label, 11.8, Weight::Semibold, p.text);
 
     let content = if rtl {

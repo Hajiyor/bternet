@@ -9,4 +9,5 @@ pub mod publicip;
 pub mod dns_probe;
 pub mod speedtest;
 pub mod subscription;
+pub mod updater;
 pub(crate) mod lan;

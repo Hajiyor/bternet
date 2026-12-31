@@ -1,19 +1,16 @@
 <div align="center">
 
-<!-- Replace with your Nano Banana hero banner once generated -->
-<!-- <img src="assets/banner.png" alt="BterNet for Windows Banner" width="100%" /> -->
-
-<img src="assets/icon.ico" alt="BterNet Logo" width="88" height="88" />
+<img src="assets/banner.jpg" alt="BterNet Banner" width="100%" />
 
 # BterNet
 
 **Multi-core, chainable VPN client for Windows — built in Rust.**
 
-[![Version](https://img.shields.io/badge/release-v0.0.0--beta-00D4AA?style=for-the-badge&logo=github)](https://github.com/Hajiyor/bternet-windows/releases/tag/v0.0.0-beta)
-[![Platform](https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Hajiyor/bternet-windows/releases)
-[![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-DEA584?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
-[![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-6366F1?style=for-the-badge)](https://iced.rs/)
-[![License](https://img.shields.io/badge/License-GPL--3.0-F59E0B?style=for-the-badge)](LICENSE)
+[![Version](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet-windows/releases/tag/v0.0.0-beta)
+[![Platform](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet-windows/releases)
+[![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-1F2937?style=for-the-badge&logo=rust&logoColor=DEA584)](https://www.rust-lang.org/)
+[![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-16A34A?style=for-the-badge)](https://iced.rs/)
+[![License](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge)](LICENSE)
 
 <p>
   <a href="README.md"><strong>🇬🇧 English</strong></a>
@@ -49,6 +46,12 @@ Most desktop VPN clients either wrap heavy Electron/WebView shells or lock you i
 ---
 
 ## 🧩 Multi-Core & Chainable Architecture
+
+<div align="center">
+  <img src="assets/preview.jpg" alt="BterNet Multi-Core Overview" width="92%" />
+</div>
+
+<br/>
 
 In BterNet, a connection isn't limited to one static binary — it is a **supervised chain** of engines and modifiers:
 

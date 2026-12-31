@@ -1,19 +1,16 @@
 <div align="center">
 
-<!-- После генерации баннера в Nano Banana раскомментируйте строку ниже -->
-<!-- <img src="assets/banner.png" alt="Баннер BterNet для Windows" width="100%" /> -->
-
-<img src="assets/icon.ico" alt="Логотип BterNet" width="88" height="88" />
+<img src="assets/banner.jpg" alt="Баннер BterNet" width="100%" />
 
 # BterNet
 
 **Многоядерный цепочечный VPN-клиент для Windows на Rust**
 
-[![Версия](https://img.shields.io/badge/release-v0.0.0--beta-00D4AA?style=for-the-badge&logo=github)](https://github.com/Hajiyor/bternet-windows/releases/tag/v0.0.0-beta)
-[![Платформа](https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Hajiyor/bternet-windows/releases)
-[![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-DEA584?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
-[![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-6366F1?style=for-the-badge)](https://iced.rs/)
-[![Лицензия](https://img.shields.io/badge/License-GPL--3.0-F59E0B?style=for-the-badge)](LICENSE)
+[![Версия](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet-windows/releases/tag/v0.0.0-beta)
+[![Платформа](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet-windows/releases)
+[![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-1F2937?style=for-the-badge&logo=rust&logoColor=DEA584)](https://www.rust-lang.org/)
+[![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-16A34A?style=for-the-badge)](https://iced.rs/)
+[![Лицензия](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge)](LICENSE)
 
 <p>
   <a href="README.md">🇬🇧 English</a>
@@ -49,6 +46,12 @@
 ---
 
 ## 🧩 Многоядерная архитектура и цепочки
+
+<div align="center">
+  <img src="assets/preview.jpg" alt="Обзор многоядерной архитектуры BterNet" width="92%" />
+</div>
+
+<br/>
 
 В BterNet подключение представляет собой **управляемую цепочку (Supervised Chain)** из движков и модификаторов:
 

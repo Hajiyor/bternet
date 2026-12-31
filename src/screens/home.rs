@@ -1184,6 +1184,117 @@ pub fn view_logs_modal<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     .into()
 }
 
+pub fn view_welcome_dialog<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+    let lang = app.lang;
+    let (title, subtitle, start_label) = match lang {
+        LangChoice::En => (
+            "Welcome to BterNet",
+            "Choose your preferred language to get started.",
+            "Get Started",
+        ),
+        LangChoice::Fa => (
+            "به BterNet خوش آمدید",
+            "برای شروع، زبان مورد نظر خود را انتخاب کنید.",
+            "شروع",
+        ),
+        LangChoice::Ru => (
+            "Добро пожаловать в BterNet",
+            "Выберите предпочитаемый язык для начала работы.",
+            "Начать",
+        ),
+        LangChoice::Zh => (
+            "欢迎使用 BterNet",
+            "请选择您的首选语言以开始使用。",
+            "开始使用",
+        ),
+    };
+
+    let lang_btn = |choice: LangChoice| {
+        let active = choice == lang;
+        let tx_col = if active { p.on_accent } else { p.text };
+        button(
+            container(txt_for(choice, choice.label(), 12.5, Weight::Semibold, tx_col))
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
+        )
+        .width(Length::Fill)
+        .padding(Padding::from([s(10.0), s(12.0)]))
+        .on_press(Message::SetLang(choice))
+        .style(move |t, st| {
+            if active {
+                primary_btn_style(p, 10.0)(t, st)
+            } else {
+                ghost_btn_style(p, 10.0)(t, st)
+            }
+        })
+    };
+
+    let row1 = row![lang_btn(LangChoice::En), lang_btn(LangChoice::Fa)].spacing(s(8.0));
+    let row2 = row![lang_btn(LangChoice::Ru), lang_btn(LangChoice::Zh)].spacing(s(8.0));
+
+    let start_btn = button(
+        container(txt_for(lang, start_label, 13.5, Weight::Bold, p.on_accent))
+            .width(Length::Fill)
+            .align_x(Horizontal::Center),
+    )
+    .width(Length::Fill)
+    .padding(Padding::from([s(12.0), s(16.0)]))
+    .on_press(Message::CompleteWelcome)
+    .style(primary_btn_style(p, 11.0));
+
+    let card = container(
+        column![
+            container(
+                iced::widget::image(app.logo.clone())
+                    .width(Length::Fixed(s(52.0)))
+                    .height(Length::Fixed(s(52.0)))
+            )
+            .width(Length::Fill)
+            .align_x(Horizontal::Center),
+            vertical_space().height(Length::Fixed(s(2.0))),
+            container(txt_for(lang, title, 17.5, Weight::Bold, p.text))
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
+            container(txt_for(lang, subtitle, 11.5, Weight::Normal, p.muted))
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
+            vertical_space().height(Length::Fixed(s(6.0))),
+            row1,
+            row2,
+            vertical_space().height(Length::Fixed(s(6.0))),
+            start_btn,
+        ]
+        .spacing(s(8.0)),
+    )
+    .width(Length::Fixed(s(336.0)))
+    .padding(s(22.0))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(p.menu_bg)),
+        border: Border {
+            color: p.border,
+            width: 1.0,
+            radius: s(16.0).into(),
+        },
+        shadow: Shadow {
+            color: with_alpha(Color::BLACK, 0.62),
+            offset: Vector::new(0.0, s(14.0)),
+            blur_radius: s(36.0),
+        },
+        ..Default::default()
+    });
+
+    container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(with_alpha(Color::BLACK, 0.62))),
+            ..Default::default()
+        })
+        .into()
+}
+
 pub fn view_close_dialog<'a>(lang: LangChoice, p: Palette) -> Element<'a, Message> {
     let tr = i18n::strings(lang);
     let rtl = i18n::is_rtl(lang);

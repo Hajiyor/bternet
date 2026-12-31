@@ -2361,6 +2361,10 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.lang = l;
             app.save_settings();
         }
+        Message::CompleteWelcome => {
+            app.welcome_open = false;
+            app.save_settings();
+        }
         Message::SetCloseBehavior(b) => {
             app.close_behavior = b;
             app.save_settings();
@@ -2516,7 +2520,9 @@ fn view(app: &App, id: window::Id) -> Element<'_, Message> {
         .height(Length::Fill)
         .push(base_root);
 
-    if app.close_dialog_open {
+    if app.welcome_open {
+        root_stack = root_stack.push(screens::home::view_welcome_dialog(app, p));
+    } else if app.close_dialog_open {
         root_stack = root_stack.push(screens::home::view_close_dialog(app.lang, p));
     } else if app.reset_confirm_open {
         root_stack = root_stack.push(screens::home::view_reset_dialog(app.lang, p));

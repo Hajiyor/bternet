@@ -12,6 +12,9 @@
 #ifndef IconFile
   #define IconFile "..\assets\icon.ico"
 #endif
+#ifndef FarsiIsl
+  #define FarsiIsl "Farsi.isl"
+#endif
 
 [Setup]
 AppId={{8C7E2E4A-5B6D-4F1A-9A3B-B7E49E700001}
@@ -41,6 +44,7 @@ RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "farsi"; MessagesFile: "{#FarsiIsl}"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Tasks]

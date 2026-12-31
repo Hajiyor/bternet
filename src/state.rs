@@ -100,8 +100,8 @@ pub enum CloseBehavior {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LangChoice {
-    #[default]
     Fa,
+    #[default]
     En,
     Ru,
     Zh,
@@ -230,6 +230,8 @@ pub struct SavedSettings {
     pub dns_tunnel_preset: DnsTunnelPreset,
     #[serde(default)]
     pub dns_tunnel_resolvers: Vec<String>,
+    #[serde(default)]
+    pub welcome_seen: bool,
 }
 
 fn default_tun_stack() -> String { "mixed".into() }
@@ -262,7 +264,7 @@ impl Default for SavedSettings {
             frag_interval: "10-20".into(),
             preferred_core: None,
             close_behavior: CloseBehavior::Ask,
-            lang: LangChoice::Fa,
+            lang: LangChoice::En,
             tun_stack: "mixed".into(),
             tun_mtu: "1500".into(),
             core_log_level: "warning".into(),
@@ -271,6 +273,7 @@ impl Default for SavedSettings {
             saved_dns: Vec::new(),
             dns_tunnel_preset: DnsTunnelPreset::Default,
             dns_tunnel_resolvers: Vec::new(),
+            welcome_seen: false,
         }
     }
 }
@@ -293,6 +296,7 @@ pub struct App {
     // Close dialog & reset confirm & clipboard feedback & toast
     pub close_dialog_open: bool,
     pub reset_confirm_open: bool,
+    pub welcome_open: bool,
     pub copied_key: Option<String>,
     pub copied_ticks: u8,
     pub toast_msg: Option<(String, bool)>,
@@ -464,6 +468,7 @@ impl App {
 
             close_dialog_open: false,
             reset_confirm_open: false,
+            welcome_open: !saved_settings.welcome_seen,
             copied_key: None,
             copied_ticks: 0,
             toast_msg: None,
@@ -667,6 +672,7 @@ impl App {
             saved_dns: self.saved_dns.clone(),
             dns_tunnel_preset: self.dns_tunnel_preset,
             dns_tunnel_resolvers: self.dns_tunnel_resolvers.clone(),
+            welcome_seen: !self.welcome_open,
         };
         let _ = storage::save(SETTINGS_FILE, &data);
     }
@@ -831,6 +837,7 @@ pub enum Message {
     SetTheme(ThemeName),
     SetAccent(AccentName),
     SetLang(LangChoice),
+    CompleteWelcome,
     SetCloseBehavior(CloseBehavior),
     SetTunStack(String),
     TunMtuChanged(String),

@@ -6,7 +6,7 @@ description = "BterNet — Multi-core chainable VPN client for Windows"
 license = "GPL-3.0-or-later"
 
 [dependencies]
-iced = { version = "0.13", features = ["svg", "image", "tokio", "canvas", "advanced"] }
+iced = { version = "0.13", default-features = false, features = ["tiny-skia", "svg", "image", "tokio", "canvas", "advanced"] }
 tray-icon = "0.19"
 image = { version = "0.25", default-features = false, features = ["png"] }
 clipboard-win = "5"

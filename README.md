@@ -9,7 +9,7 @@
 [![Version](https://img.shields.io/badge/release-v0.0.0--beta-84CC16?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Hajiyor/bternet/releases/tag/v0.0.0-beta)
 [![Platform](https://img.shields.io/badge/Windows-x64-0F172A?style=for-the-badge&logo=windows&logoColor=84CC16)](https://github.com/Hajiyor/bternet/releases)
 [![Rust](https://img.shields.io/badge/Rust-Core_%26_UI-1F2937?style=for-the-badge&logo=rust&logoColor=DEA584)](https://www.rust-lang.org/)
-[![UI](https://img.shields.io/badge/Iced_0.13-wgpu_%2F_DX12-16A34A?style=for-the-badge)](https://iced.rs/)
+[![UI](https://img.shields.io/badge/Iced_0.13-Low--RAM_Rust_UI-16A34A?style=for-the-badge)](https://iced.rs/)
 [![License](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge)](LICENSE)
 
 <p>
@@ -35,7 +35,7 @@ Most desktop VPN clients either wrap heavy Electron/WebView shells or lock you i
 
 | Area | What BterNet Delivers |
 | :--- | :--- |
-| ⚡ **Lightweight Rust Engine & UI** | Zero Electron, zero WebView2 overhead — hardware-accelerated `wgpu`/DX12 rendering, crisp animations, and low memory footprint |
+| ⚡ **Lightweight Rust Engine & UI** | Zero Electron, zero WebView2 overhead — crisp `tiny-skia` rendering, instant startup, and ultra-low memory footprint |
 | 🔗 **Chainable Multi-Core Engine** | Combine pre-stage tunnels, terminal proxy cores, and protocol modifiers in a single supervised connection pipeline |
 | 🎨 **9 Themes & Custom Accents** | `BterNet`, `Dark`, `Carbon`, `Light`, `Latte`, `Midnight`, `Nord`, `Plum`, `Sand` — designed for low eye strain |
 | 🌍 **4 UI Languages + True BiDi** | Full **Persian (RTL)**, **English**, **Russian**, and **Chinese** support with Vazirmatn typography & proper BiDi isolation |

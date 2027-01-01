@@ -390,7 +390,7 @@ fn transport_block(cfg: &NeutralConfig) -> Option<Value> {
         }
         Network::HttpUpgrade => {
             let mut t = json!({
-                "type": "httpupgrade",
+                "type": "http-upgrade",
                 "path": cfg.path
             });
             if let Some(h) = cfg.host.as_deref().filter(|s| !s.is_empty()) {

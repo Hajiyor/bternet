@@ -56,6 +56,42 @@ fn load_window_icon() -> Option<window::Icon> {
 }
 
 #[cfg(windows)]
+static SINGLE_INSTANCE_EVENT: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(windows)]
+fn ensure_single_instance_or_wake() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateEventW(
+            lp_event_attributes: *const std::ffi::c_void,
+            b_manual_reset: i32,
+            b_initial_state: i32,
+            lp_name: *const u16,
+        ) -> isize;
+        fn SetEvent(h_event: isize) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+        fn GetLastError() -> u32;
+    }
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let name: Vec<u16> = "Local\\BterNet_SingleInstance_ShowEvent\0"
+        .encode_utf16()
+        .collect();
+    unsafe {
+        let handle = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+        if handle != 0 {
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                let _ = SetEvent(handle);
+                let _ = CloseHandle(handle);
+                focus_main_window();
+                std::process::exit(0);
+            }
+            SINGLE_INSTANCE_EVENT.store(handle, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(windows)]
 fn focus_main_window() {
     #[link(name = "user32")]
     extern "system" {
@@ -121,7 +157,14 @@ pub fn main() -> iced::Result {
         std::env::set_var("WGPU_POWER_PREFERENCE", "low");
     }
     #[cfg(windows)]
-    sys::tun::wait_for_previous_instance();
+    {
+        let args: Vec<String> = std::env::args().collect();
+        let is_replacement = args.iter().any(|a| a == "--tun-elevated" || a == "--updated");
+        if is_replacement {
+            sys::tun::wait_for_previous_instance();
+        }
+        ensure_single_instance_or_wake();
+    }
 
     iced::daemon(window_title, update, view)
         .antialiasing(true)
@@ -694,11 +737,16 @@ async fn measure_configs_real(
                     };
                     let port = handle.exposes.as_ref().map(|e| e.port);
                     let measured = if let Some(p) = port {
-                        net::latency::through_proxy(p, 1)
-                            .await
-                            .ok()
-                            .and_then(|r| r.ms)
-                            .map(|m| m.min(u32::from(u16::MAX)) as i32)
+                        match net::latency::through_proxy(p, 1).await {
+                            Ok(r) => r.ms.map(|m| m.min(u32::from(u16::MAX)) as i32),
+                            Err(err) => {
+                                core.logs.app(
+                                    LogLevel::Warn,
+                                    format!("تست {}: خطای پینگ ({err})", link.engine.display_name()),
+                                );
+                                None
+                            }
+                        }
                     } else {
                         None
                     };
@@ -888,6 +936,32 @@ fn tray_event_subscription() -> iced::futures::stream::BoxStream<'static, Messag
     use iced::futures::{SinkExt, StreamExt};
     iced::stream::channel(16, |mut output| async move {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TrayCmd>();
+        #[cfg(windows)]
+        {
+            let wake_handle =
+                SINGLE_INSTANCE_EVENT.load(std::sync::atomic::Ordering::SeqCst);
+            if wake_handle != 0 {
+                let tx_wake = tx.clone();
+                std::thread::spawn(move || {
+                    #[link(name = "kernel32")]
+                    extern "system" {
+                        fn WaitForSingleObject(h_handle: isize, dw_milliseconds: u32) -> u32;
+                    }
+                    const INFINITE: u32 = 0xFFFF_FFFF;
+                    const WAIT_OBJECT_0: u32 = 0;
+                    loop {
+                        let res = unsafe { WaitForSingleObject(wake_handle, INFINITE) };
+                        if res == WAIT_OBJECT_0 {
+                            if tx_wake.send(TrayCmd::ShowWindow).is_err() {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
         std::thread::spawn(move || {
             let receiver = tray_icon::TrayIconEvent::receiver();
             while let Ok(ev) = receiver.recv() {
@@ -2100,8 +2174,30 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                     app.save_configs();
                 }
                 PasteKind::Subscription(url) => {
+                    // Immediately add the subscription to the list and persist it so even if
+                    // the initial fetch fails (e.g. needs proxy or direct), the user can see it
+                    // right away and click "Update with proxy" or "Update without proxy".
+                    if !app.subscriptions.iter().any(|s| s.url == url) {
+                        let title = reqwest::Url::parse(&url)
+                            .ok()
+                            .and_then(|u| u.host_str().map(str::to_owned))
+                            .unwrap_or_else(|| "Subscription".into());
+                        app.subscriptions.push(SubscriptionItem {
+                            url: url.clone(),
+                            title,
+                            upload: None,
+                            download: None,
+                            total: None,
+                            expire: None,
+                            collapsed: false,
+                            auto_update_hours: None,
+                        });
+                        app.save_configs();
+                    }
+                    app.paste_input.clear();
+                    app.show_add_panel = false;
                     app.import_busy = true;
-                    app.show_toast("در حال بروزرسانی اشتراک…", false);
+                    app.show_toast("اشتراک اضافه شد؛ در حال بروزرسانی…", false);
                     let socks = app
                         .endpoints
                         .as_ref()
@@ -3087,6 +3183,58 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             ) {
                 app.update_modal_open = false;
             }
+        }
+        Message::InstallBrowserExtension(idx) => {
+            if app.ext_installing.is_some() {
+                return Task::none();
+            }
+            let Some(browser) = app.detected_browsers.get(idx).cloned() else {
+                return Task::none();
+            };
+            app.ext_installing = Some(browser.name.to_string());
+            app.ext_status = None;
+            let socks_port = (app.power == PowerState::On)
+                .then(|| {
+                    app.endpoints
+                        .as_ref()
+                        .and_then(|e| e.socks.as_ref().map(|s| s.port))
+                })
+                .flatten();
+            return Task::perform(
+                async move {
+                    let dir = net::extension_installer::download_and_extract(
+                        browser.is_firefox,
+                        socks_port,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    net::extension_installer::launch_browser_install(&browser, &dir)
+                        .map_err(|e| e.to_string())?;
+                    Ok((browser.name.to_string(), dir))
+                },
+                Message::BrowserExtensionInstalled,
+            );
+        }
+        Message::BrowserExtensionInstalled(res) => {
+            app.ext_installing = None;
+            match res {
+                Ok((browser_name, dir)) => {
+                    let msg = format!(
+                        "{} — {}",
+                        browser_name,
+                        dir.to_string_lossy()
+                    );
+                    app.ext_status = Some((false, msg.clone()));
+                    app.show_toast(msg, false);
+                }
+                Err(err) => {
+                    app.ext_status = Some((true, err.clone()));
+                    app.show_toast(err, true);
+                }
+            }
+        }
+        Message::OpenExtensionFolder(is_firefox) => {
+            net::extension_installer::open_extension_folder(is_firefox);
         }
         Message::DownloadAndInstallUpdate => {
             let info = match &app.update_state {

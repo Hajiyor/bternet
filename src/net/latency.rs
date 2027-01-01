@@ -22,11 +22,13 @@ use crate::net::ping::PingResult;
 /// in a list of fifty does not hold the whole run.
 const TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Use one stable target for each profile so the measured routes are comparable.
-/// Plain HTTP `204 No Content` avoids heavy TLS certificate transfers so low-MTU
-/// DNS tunnels (DNSTT, VayDNS, NoizDNS, MasterDNS, Iodine, SlipStream) measure
-/// accurately and quickly without timing out on TLS handshakes.
-const TARGET: &str = "http://cp.cloudflare.com/generate_204";
+/// Use stable plain HTTP `204 No Content` targets (avoiding heavy TLS handshakes
+/// on low-MTU DNS tunnels). If the primary Cloudflare endpoint is rate-limited
+/// or dropped on a server's egress (e.g., WARP), fall back to Google gstatic.
+const TARGETS: &[&str] = &[
+    "http://cp.cloudflare.com/generate_204",
+    "http://connectivitycheck.gstatic.com/generate_204",
+];
 
 /// Measure round-trip latency through a local SOCKS proxy.
 ///
@@ -47,34 +49,57 @@ pub async fn through_proxy(socks_port: u16, attempts: u8) -> Result<PingResult> 
         .build()
         .map_err(|e| Error::Other(format!("latency: client: {e}")))?;
 
-    let started = Instant::now();
-    let warmup = client.get(TARGET).send().await.map_err(|error| {
-        Error::Other(format!("could not reach the latency endpoint through the tunnel: {}", request_error(&error)))
-    })?;
-    if warmup.status() != reqwest::StatusCode::NO_CONTENT {
-        return Err(Error::Other(format!("{TARGET} returned {}", warmup.status())));
-    }
-    let connect_ms = started.elapsed().as_millis().clamp(1, u128::from(u32::MAX)) as u32;
-    drop(warmup);
-    let attempts = attempts.max(1);
-    let mut samples: Vec<u32> = Vec::new();
-    let mut last_error = String::from("no attempt completed");
+    let mut chosen_target = TARGETS[0];
+    let mut connect_ms: Option<u32> = None;
+    let mut last_error = String::from("no target reachable");
 
-    for _ in 0..attempts {
+    for &target in TARGETS {
         let started = Instant::now();
-        match client.get(TARGET).send().await {
-            Ok(response) if response.status() == reqwest::StatusCode::NO_CONTENT => {
-                samples.push(started.elapsed().as_millis().clamp(1, u128::from(u32::MAX)) as u32);
+        match client.get(target).send().await {
+            Ok(resp) if resp.status() == reqwest::StatusCode::NO_CONTENT => {
+                chosen_target = target;
+                connect_ms = Some(started.elapsed().as_millis().clamp(1, u128::from(u32::MAX)) as u32);
+                drop(resp);
+                break;
             }
-            Ok(response) => last_error = format!("{TARGET} returned {}", response.status()),
-            Err(error) => last_error = request_error(&error),
+            Ok(resp) => {
+                last_error = format!("{target} returned {}", resp.status());
+            }
+            Err(error) => {
+                last_error = format!("{target}: {}", request_error(&error));
+            }
         }
     }
 
+    let connect_ms = match connect_ms {
+        Some(ms) => ms,
+        None => {
+            return Err(Error::Other(format!(
+                "could not reach latency endpoint through the tunnel: {last_error}"
+            )));
+        }
+    };
+
+    let attempts = attempts.max(1);
+    let mut samples: Vec<u32> = Vec::new();
+    let mut sample_error = String::new();
+
+    for _ in 0..attempts {
+        let started = Instant::now();
+        match client.get(chosen_target).send().await {
+            Ok(response) if response.status() == reqwest::StatusCode::NO_CONTENT => {
+                samples.push(started.elapsed().as_millis().clamp(1, u128::from(u32::MAX)) as u32);
+            }
+            Ok(response) => sample_error = format!("{chosen_target} returned {}", response.status()),
+            Err(error) => sample_error = request_error(&error),
+        }
+    }
+
+    // On low-MTU DNS tunnels or half-closed keep-alive sockets, the warmup 204
+    // proves the tunnel works even if the reused keep-alive request drops.
     if samples.is_empty() {
-        return Err(Error::Other(format!(
-            "no response through the tunnel: {last_error}"
-        )));
+        let _ = sample_error;
+        samples.push(connect_ms);
     }
 
     let best = *samples.iter().min().expect("samples is not empty");
@@ -84,6 +109,7 @@ pub async fn through_proxy(socks_port: u16, attempts: u8) -> Result<PingResult> 
         ms: Some(best),
         connect_ms: Some(connect_ms),
         loss_pct: (((f32::from(attempts) - samples.len() as f32) / f32::from(attempts)) * 100.0)
+            .clamp(0.0, 100.0)
             .round() as u8,
         jitter_ms: worst - best,
     })
@@ -118,6 +144,6 @@ mod tests {
     fn every_target_is_a_204_endpoint() {
         // Guards against someone adding a target with a body, which would turn
         // the measurement into a download speed test.
-        assert!(TARGET.ends_with("generate_204"));
+        assert!(TARGETS.iter().all(|t| t.ends_with("generate_204")));
     }
 }

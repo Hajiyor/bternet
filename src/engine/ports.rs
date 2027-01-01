@@ -133,15 +133,30 @@ fn take(wish: PortWish, held: &mut HashSet<u16>, taken: &mut Vec<u16>) -> Result
     match wish {
         PortWish::None => Ok(None),
         PortWish::Pinned(p) => {
-            // A pinned port that is busy is an error, not a hint. A user who
-            // typed 10808 into Settings should be told it is taken, not
-            // silently moved somewhere else.
-            if held.contains(&p) || !is_free(p) {
-                return Err(Error::NoPortAvailable { from: p, to: p });
+            // Prefer the requested port (e.g. 10808), but if Windows/Hyper-V/WinNAT
+            // or a stale socket holds it, seamlessly fall back to the nearest free port
+            // instead of blocking the user from connecting.
+            if !held.contains(&p) && is_free(p) {
+                held.insert(p);
+                taken.push(p);
+                return Ok(Some(p));
             }
-            held.insert(p);
-            taken.push(p);
-            Ok(Some(p))
+            let nearby_end = p.saturating_add(50);
+            for cand in p.saturating_add(1)..=nearby_end {
+                if !held.contains(&cand) && is_free(cand) {
+                    held.insert(cand);
+                    taken.push(cand);
+                    return Ok(Some(cand));
+                }
+            }
+            for cand in EPHEMERAL_FROM..=EPHEMERAL_TO {
+                if !held.contains(&cand) && is_free(cand) {
+                    held.insert(cand);
+                    taken.push(cand);
+                    return Ok(Some(cand));
+                }
+            }
+            Err(Error::NoPortAvailable { from: p, to: nearby_end })
         }
         PortWish::Ephemeral => {
             for p in EPHEMERAL_FROM..=EPHEMERAL_TO {

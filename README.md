@@ -29,13 +29,13 @@
 
 ## ✨ Why BterNet?
 
-Most desktop VPN clients either wrap heavy Electron/WebView shells or lock you into a single proxy core. **BterNet** is engineered from the ground up in **100% pure Rust** using **Iced 0.13 (DirectX 12 / wgpu)** for an ultra-lightweight, zero-lag native experience — backed by a **composable, multi-core chaining engine** built specifically for resilient connectivity under harsh network censorship.
+**BterNet** is engineered from the ground up in **100% pure Rust** using **Iced 0.13 (DirectX 12 / wgpu)** for an ultra-lightweight, zero-lag native experience — backed by a **composable, multi-core chaining engine** built specifically for resilient connectivity under harsh network censorship.
 
 ### Highlights at a Glance
 
 | Area | What BterNet Delivers |
 | :--- | :--- |
-| ⚡ **Lightweight Rust Engine & UI** | Zero Electron, zero WebView2 overhead — silky 60fps `wgpu`/DX12 UI that releases its GPU window in System Tray for minimal background RAM |
+| ⚡ **Lightweight Rust Engine & UI** | Pure native 60fps `wgpu`/DX12 UI with minimal memory footprint and instant System Tray restore |
 | 🔗 **Chainable Multi-Core Engine** | Combine pre-stage tunnels, terminal proxy cores, and protocol modifiers in a single supervised connection pipeline |
 | 🎨 **9 Themes & Custom Accents** | `BterNet`, `Dark`, `Carbon`, `Light`, `Latte`, `Midnight`, `Nord`, `Plum`, `Sand` — designed for low eye strain |
 | 🌍 **4 UI Languages + True BiDi** | Full **Persian (RTL)**, **English**, **Russian**, and **Chinese** support with Vazirmatn typography & proper BiDi isolation |

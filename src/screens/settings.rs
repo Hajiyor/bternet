@@ -1087,7 +1087,7 @@ fn view_section_body<'a>(
                         ..Default::default()
                     })
                     .into(),
-                    UpdateState::Downloading(_) => container(txt_for(
+                    UpdateState::Downloading { .. } => container(txt_for(
                         lang,
                         tr.about_update_downloading,
                         10.0,
@@ -1200,7 +1200,7 @@ fn view_section_body<'a>(
                                     p.on_accent,
                                 ))
                                 .padding(Padding::from([s(6.0), s(13.0)]))
-                                .on_press(Message::DownloadAndInstallUpdate)
+                                .on_press(Message::OpenUpdateModal)
                                 .style(primary_btn_style(p, 8.0)),
                             );
                         }
@@ -1238,6 +1238,10 @@ fn view_section_body<'a>(
                         txt_for(lang, tr.about_tagline, 11.0, Weight::Normal, p.text),
                         txt_for(lang, tr.about_license, 10.0, Weight::Normal, p.muted),
                         row![
+                            button(mono("GitHub · Hajiyor/bternet", 10.0, p.accent))
+                                .padding(Padding::from([s(5.0), s(10.0)]))
+                                .on_press(Message::OpenUrl("https://github.com/Hajiyor/bternet"))
+                                .style(ghost_btn_style(p, 8.0)),
                             button(txt_for(
                                 lang,
                                 tr.about_report_issue,
@@ -1435,7 +1439,7 @@ fn view_methods_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     let cores = [
         (EngineId::Xray, "Xray-core", "VLESS · VMess · Trojan · SS · Reality"),
         (EngineId::SingBox, "sing-box", "Hysteria2 · TUIC · ShadowTLS · AnyTLS"),
-        (EngineId::Zurvan, "Zurvan Core", "VLESS · VMess · Trojan · SS · Hysteria2 · TUIC · DNS Tunnel (Rust)"),
+        (EngineId::Zurvan, "Zurvan Core", "VLESS · VMess · Trojan · SS · Hysteria2 · TUIC · DNS Tunnel"),
         (EngineId::WireGuard, "WireGuard", "WireGuard Full Tunnel"),
         (EngineId::OpenVpn, "OpenVPN", "OpenVPN Full Tunnel"),
         (EngineId::Ssh, "SSH", "OpenSSH SOCKS Tunnel"),

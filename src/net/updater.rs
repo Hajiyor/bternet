@@ -265,12 +265,17 @@ fn expected_sha256(checksums_text: &str, asset_name: &str) -> Option<String> {
     None
 }
 
-/// Downloads the update asset into `%TEMP%\BterNet-Update\` and verifies SHA-256
-/// if a checksum file was published alongside the release.
-pub async fn download_update(
+/// Downloads the update asset into `%TEMP%\BterNet-Update\` with streaming progress
+/// callbacks (`downloaded_bytes`, `total_bytes`) and verifies SHA-256 if a checksum
+/// file was published alongside the release.
+pub async fn download_update_with_progress<F>(
     info: &UpdateInfo,
     socks: Option<u16>,
-) -> Result<(PathBuf, UpdateAsset)> {
+    mut on_progress: F,
+) -> Result<(PathBuf, UpdateAsset)>
+where
+    F: FnMut(u64, u64) + Send,
+{
     let asset = info
         .asset
         .clone()
@@ -283,7 +288,7 @@ pub async fn download_update(
         reqwest::redirect::Policy::limited(10),
     )?;
 
-    let resp = client
+    let mut resp = client
         .get(&asset.download_url)
         .send()
         .await
@@ -296,10 +301,30 @@ pub async fn download_update(
         )));
     }
 
-    let bytes = resp.bytes().await.map_err(http::http_error)?;
+    let total = resp.content_length().unwrap_or(asset.size);
+    let mut bytes: Vec<u8> = if total > 0 && total < 256 * 1024 * 1024 {
+        Vec::with_capacity(total as usize)
+    } else {
+        Vec::new()
+    };
+
+    let mut downloaded: u64 = 0;
+    let mut last_emit = std::time::Instant::now() - Duration::from_secs(1);
+    on_progress(0, total);
+
+    while let Some(chunk) = resp.chunk().await.map_err(http::http_error)? {
+        bytes.extend_from_slice(&chunk);
+        downloaded = bytes.len() as u64;
+        if last_emit.elapsed() >= Duration::from_millis(60) || (total > 0 && downloaded >= total) {
+            on_progress(downloaded, total);
+            last_emit = std::time::Instant::now();
+        }
+    }
+
     if bytes.is_empty() {
         return Err(Error::Other("Downloaded update file is empty.".into()));
     }
+    on_progress(downloaded, total.max(downloaded));
 
     // Optional SHA-256 verification when a checksums file exists in the release.
     if let Some(cs_url) = &info.checksums_url {
@@ -356,7 +381,7 @@ pub fn launch_apply_helper(downloaded_path: &Path, asset: &UpdateAsset) -> Resul
              Start-Sleep -Milliseconds 400; \
              $p = Start-Process -FilePath {dl_str} -ArgumentList '/SILENT','/CLOSEAPPLICATIONS','/NORESTART' -Wait -PassThru; \
              if ($p -and $p.ExitCode -eq 0 -and (Test-Path -LiteralPath {exe_str})) {{ \
-               Start-Process -FilePath {exe_str} \
+               Start-Process -FilePath {exe_str} -ArgumentList '--updated' \
              }}"
         )
     } else if asset.is_zip {
@@ -369,11 +394,12 @@ pub fn launch_apply_helper(downloaded_path: &Path, asset: &UpdateAsset) -> Resul
              if (Test-Path -LiteralPath {stage_str}) {{ Remove-Item -LiteralPath {stage_str} -Recurse -Force }}; \
              Expand-Archive -LiteralPath {dl_str} -DestinationPath {stage_str} -Force; \
              $found = Get-ChildItem -LiteralPath {stage_str} -Filter 'BterNet.exe' -Recurse | Select-Object -First 1; \
+             if (-not $found) {{ $found = Get-ChildItem -LiteralPath {stage_str} -Filter 'betrnet-native.exe' -Recurse | Select-Object -First 1 }}; \
              $src = if ($found) {{ $found.DirectoryName }} else {{ {stage_str} }}; \
              Copy-Item -Path (Join-Path $src '*') -Destination {dir_str} -Recurse -Force; \
              Remove-Item -LiteralPath {stage_str} -Recurse -Force -ErrorAction SilentlyContinue; \
              Remove-Item -LiteralPath {dl_str} -Force -ErrorAction SilentlyContinue; \
-             Start-Process -FilePath {exe_str}"
+             Start-Process -FilePath {exe_str} -ArgumentList '--updated'"
         )
     } else {
         format!(
@@ -381,7 +407,7 @@ pub fn launch_apply_helper(downloaded_path: &Path, asset: &UpdateAsset) -> Resul
              Wait-Process -Id {pid} -Timeout 20 -ErrorAction SilentlyContinue; \
              Start-Sleep -Milliseconds 500; \
              Move-Item -LiteralPath {dl_str} -Destination {exe_str} -Force; \
-             Start-Process -FilePath {exe_str}"
+             Start-Process -FilePath {exe_str} -ArgumentList '--updated'"
         )
     };
 

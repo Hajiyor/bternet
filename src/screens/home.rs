@@ -2035,6 +2035,255 @@ pub fn view_reset_dialog<'a>(lang: LangChoice, p: Palette) -> Element<'a, Messag
         .into()
 }
 
+/// Sleek, native-themed App Update Modal with confirmation, live download progress bar,
+/// and automatic install + relaunch status.
+pub fn view_update_dialog<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+    use crate::net::updater;
+    use crate::state::UpdateState;
+
+    let lang = app.lang;
+    let mut body = column![].spacing(s(10.0)).align_x(Alignment::Center).width(Length::Fill);
+
+    let badge = container(icons::icon(icons::REFRESH, 20.0, p.accent))
+        .width(Length::Fixed(s(42.0)))
+        .height(Length::Fixed(s(42.0)))
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.chip_bg)),
+            border: Border {
+                color: p.chip_bd,
+                width: 1.0,
+                radius: s(12.0).into(),
+            },
+            ..Default::default()
+        });
+    body = body.push(badge);
+
+    match &app.update_state {
+        UpdateState::Available(info) => {
+            let size_label = info
+                .asset
+                .as_ref()
+                .filter(|a| a.size > 0)
+                .map(|a| format!(" ({:.1} MB)", a.size as f64 / (1024.0 * 1024.0)))
+                .unwrap_or_default();
+
+            body = body.push(txt_for(lang, "بروزرسانی جدید آماده است", 14.5, Weight::Bold, p.text));
+            body = body.push(
+                container(mono(
+                    format!("v{}  →  v{}{}", updater::CURRENT_VERSION, info.version, size_label),
+                    10.5,
+                    p.accent,
+                ))
+                .padding(Padding::from([s(4.0), s(10.0)]))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(p.chip_bg)),
+                    border: Border {
+                        color: p.chip_bd,
+                        width: 1.0,
+                        radius: s(99.0).into(),
+                    },
+                    ..Default::default()
+                }),
+            );
+
+            if !info.notes.is_empty() {
+                body = body.push(
+                    container(txt_for(lang, info.notes.clone(), 10.0, Weight::Normal, p.muted))
+                        .width(Length::Fill)
+                        .padding(Padding::from([s(8.0), s(10.0)]))
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(p.panel2)),
+                            border: Border {
+                                color: p.border2,
+                                width: 1.0,
+                                radius: s(9.0).into(),
+                            },
+                            ..Default::default()
+                        }),
+                );
+            }
+
+            body = body.push(txt_for(
+                lang,
+                "پس از دانلود، کلاینت بسته شده، نسخه جدید نصب و به‌صورت خودکار اجرا می‌شود.",
+                9.8,
+                Weight::Normal,
+                p.muted,
+            ));
+
+            let mut actions = row![].spacing(s(8.0)).width(Length::Fill);
+            actions = actions.push(
+                button(
+                    container(txt_for(lang, "بعداً", 11.0, Weight::Semibold, p.muted))
+                        .width(Length::Fill)
+                        .align_x(Horizontal::Center),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([s(9.0), s(12.0)]))
+                .on_press(Message::CloseUpdateModal)
+                .style(ghost_btn_style(p, 10.0)),
+            );
+            if info.asset.is_some() {
+                actions = actions.push(
+                    button(
+                        container(txt_for(lang, "شروع بروزرسانی", 11.5, Weight::Bold, p.on_accent))
+                            .width(Length::Fill)
+                            .align_x(Horizontal::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding(Padding::from([s(9.0), s(12.0)]))
+                    .on_press(Message::DownloadAndInstallUpdate)
+                    .style(primary_btn_style(p, 10.0)),
+                );
+            }
+            body = body.push(actions);
+        }
+        UpdateState::Downloading {
+            info,
+            downloaded,
+            total,
+        } => {
+            let pct = if *total > 0 {
+                ((*downloaded as f64 / *total as f64) * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+            let fill_pct = (pct.round() as u16).clamp(2, 100);
+            let rem_pct = 100u16.saturating_sub(fill_pct);
+
+            body = body.push(txt_for(
+                lang,
+                format!("در حال دانلود نسخه v{}…", info.version),
+                13.5,
+                Weight::Bold,
+                p.text,
+            ));
+
+            let dl_mb = *downloaded as f64 / (1024.0 * 1024.0);
+            let stats_line = if *total > 0 {
+                let tot_mb = *total as f64 / (1024.0 * 1024.0);
+                format!("{pct:.0}%  ·  {dl_mb:.1} / {tot_mb:.1} MB")
+            } else {
+                format!("{dl_mb:.1} MB")
+            };
+            body = body.push(mono(stats_line, 10.5, p.accent));
+
+            let progress_track = container(
+                row![
+                    container(horizontal_space())
+                        .width(Length::FillPortion(fill_pct))
+                        .height(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(p.accent)),
+                            border: Border {
+                                radius: s(99.0).into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
+                    container(horizontal_space())
+                        .width(Length::FillPortion(rem_pct.max(1)))
+                        .height(Length::Fill),
+                ]
+                .width(Length::Fill)
+                .height(Length::Fill),
+            )
+            .width(Length::Fill)
+            .height(Length::Fixed(s(8.0)))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(p.panel2)),
+                border: Border {
+                    color: p.border2,
+                    width: 1.0,
+                    radius: s(99.0).into(),
+                },
+                ..Default::default()
+            });
+            body = body.push(progress_track);
+
+            body = body.push(txt_for(
+                lang,
+                "لطفاً تا پایان دانلود صبر کنید…",
+                9.8,
+                Weight::Normal,
+                p.muted,
+            ));
+        }
+        UpdateState::Applying => {
+            body = body.push(txt_for(lang, "در حال نصب بروزرسانی…", 13.5, Weight::Bold, p.accent));
+            body = body.push(txt_for(
+                lang,
+                "کلاینت بسته می‌شود و نسخه جدید به‌صورت خودکار اجرا خواهد شد.",
+                10.2,
+                Weight::Normal,
+                p.muted,
+            ));
+        }
+        UpdateState::Error(err) => {
+            body = body.push(txt_for(lang, "خطا در بروزرسانی", 13.5, Weight::Bold, p.red));
+            body = body.push(txt_for(lang, err.clone(), 10.0, Weight::Normal, p.muted));
+            body = body.push(
+                row![
+                    button(
+                        container(txt_for(lang, "بستن", 11.0, Weight::Semibold, p.muted))
+                            .width(Length::Fill)
+                            .align_x(Horizontal::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding(Padding::from([s(8.5), s(12.0)]))
+                    .on_press(Message::CloseUpdateModal)
+                    .style(ghost_btn_style(p, 10.0)),
+                    button(
+                        container(txt_for(lang, "تلاش مجدد", 11.0, Weight::Bold, p.on_accent))
+                            .width(Length::Fill)
+                            .align_x(Horizontal::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding(Padding::from([s(8.5), s(12.0)]))
+                    .on_press(Message::CheckForUpdates)
+                    .style(primary_btn_style(p, 10.0)),
+                ]
+                .spacing(s(8.0))
+                .width(Length::Fill),
+            );
+        }
+        _ => {
+            body = body.push(txt_for(lang, "در حال بررسی نسخه جدید…", 12.5, Weight::Bold, p.text));
+        }
+    }
+
+    let dialog = container(body)
+        .width(Length::Fixed(s(348.0)))
+        .padding(s(18.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.menu_bg)),
+            border: Border {
+                color: p.border,
+                width: 1.0,
+                radius: s(14.0).into(),
+            },
+            shadow: Shadow {
+                color: with_alpha(Color::BLACK, 0.55),
+                offset: Vector::new(0.0, s(12.0)),
+                blur_radius: s(32.0),
+            },
+            ..Default::default()
+        });
+
+    container(dialog)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
+        .style(|_| container::Style {
+            background: Some(Background::Color(with_alpha(Color::BLACK, 0.62))),
+            ..Default::default()
+        })
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

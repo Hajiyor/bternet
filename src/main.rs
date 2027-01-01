@@ -7,6 +7,7 @@ pub mod error;
 pub mod i18n;
 pub mod icons;
 pub mod net;
+pub mod qr;
 pub mod screens;
 pub mod share_links;
 pub mod state;
@@ -31,7 +32,8 @@ use engine::logbus::LogLevel;
 use share_links::{classify_paste, parse_many, PasteKind, StoredConfig};
 use state::{
     App, CloseBehavior, DnsTunnelPreset, Message, PowerState, SavedDnsProfile, SpeedPhase,
-    SpeedProviderChoice, SubscriptionItem, Tab, TrayPage, UpdateState, VpnSubTab, DNS_PRESETS,
+    SpeedProviderChoice, SubUpdateMode, SubscriptionItem, Tab, TrayPage,
+    UpdateState, VpnSubTab, DNS_PRESETS,
 };
 use sys::dns::AdapterScope;
 use sys::proxy::ProxyMode;
@@ -42,10 +44,34 @@ const FONT_VAZIR_REGULAR: &[u8] = include_bytes!("../assets/fonts/Vazirmatn-Regu
 const FONT_VAZIR_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Vazirmatn-SemiBold.ttf");
 const FONT_VAZIR_BOLD: &[u8] = include_bytes!("../assets/fonts/Vazirmatn-Bold.ttf");
 
+static CACHED_WINDOW_ICON_RGBA: once_cell::sync::OnceCell<Option<Vec<u8>>> =
+    once_cell::sync::OnceCell::new();
+
 fn load_window_icon() -> Option<window::Icon> {
     let size = 64u32;
-    let rgba = tray::build_app_icon_rgba(size)?;
+    let rgba = CACHED_WINDOW_ICON_RGBA
+        .get_or_init(|| tray::build_app_icon_rgba(size))
+        .clone()?;
     window::icon::from_rgba(rgba, size, size).ok()
+}
+
+#[cfg(windows)]
+fn focus_main_window() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+    }
+    const SW_SHOW: i32 = 5;
+    let title: Vec<u16> = "BterNet\0".encode_utf16().collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if hwnd != 0 {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
 }
 
 fn open_main_window(app: &mut App) -> Task<Message> {
@@ -69,34 +95,14 @@ fn open_main_window(app: &mut App) -> Task<Message> {
         ..Default::default()
     });
     app.main_window_id = Some(main_id);
+    app.main_window_visible = true;
     open_main.map(Message::WindowOpened)
 }
 
-#[cfg(windows)]
-fn trim_working_set() {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetCurrentProcess() -> isize;
-        fn SetProcessWorkingSetSize(h: isize, min: usize, max: usize) -> i32;
-    }
-    unsafe {
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-    }
-}
-
 fn close_main_to_tray(app: &mut App) -> Task<Message> {
-    if let Some(mid) = app.main_window_id.take() {
-        Task::batch([
-            window::close(mid),
-            Task::perform(
-                async {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    #[cfg(windows)]
-                    trim_working_set();
-                },
-                |_| Message::TrayPollTick,
-            ),
-        ])
+    if let Some(mid) = app.main_window_id {
+        app.main_window_visible = false;
+        window::change_mode(mid, window::Mode::Hidden)
     } else {
         Task::none()
     }
@@ -139,8 +145,18 @@ pub fn main() -> iced::Result {
             let args: Vec<String> = std::env::args().collect();
             let tun_elevated = args.iter().any(|a| a == "--tun-elevated") && sys::tun::is_admin();
             let start_hidden_arg = args.iter().any(|a| a == "--minimized" || a == "--hidden");
+            let just_updated = args.iter().any(|a| a == "--updated");
             if tun_elevated {
                 app.tun = true;
+            }
+            if just_updated {
+                app.show_toast(
+                    format!(
+                        "بروزرسانی با موفقیت انجام شد ✓ (نسخه v{})",
+                        net::updater::CURRENT_VERSION
+                    ),
+                    false,
+                );
             }
             let mut boot_tasks = vec![
                 Task::perform(
@@ -327,6 +343,11 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
         app.frag_interval.as_str(),
     ));
     let core_for_avail = app.core.clone();
+    let effective_pref = if app.preferred_core.is_none() && app.zurvan_fallback_to_xray {
+        Some(engine::EngineId::Xray)
+    } else {
+        app.preferred_core
+    };
     let mut chain = cfg.to_chain(
         socks_port,
         http_port,
@@ -334,9 +355,39 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
         &app.core_log_level,
         sni,
         frag,
-        app.preferred_core,
+        effective_pref,
         |id| core_for_avail.is_core_available(id),
     );
+    let fallback_xray_chain = if app.preferred_core.is_none()
+        && !app.zurvan_fallback_to_xray
+        && chain.links.len() == 1
+        && chain.links[0].engine == engine::EngineId::Zurvan
+        && core_for_avail.is_core_available(engine::EngineId::Xray)
+        && matches!(
+            cfg.protocol,
+            engine::Protocol::Vless
+                | engine::Protocol::VMess
+                | engine::Protocol::Trojan
+                | engine::Protocol::Shadowsocks
+        ) {
+        let fb = cfg.to_chain(
+            socks_port,
+            http_port,
+            app.sniffing,
+            &app.core_log_level,
+            sni,
+            frag,
+            Some(engine::EngineId::Xray),
+            |id| core_for_avail.is_core_available(id),
+        );
+        if fb.links.first().map(|l| l.engine) == Some(engine::EngineId::Xray) {
+            Some(fb)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     if app.dns_tunnel_preset != DnsTunnelPreset::Default && !app.dns_tunnel_resolvers.is_empty() {
         let joined = app.dns_tunnel_resolvers.join(",");
         let sched = match app.dns_tunnel_preset {
@@ -371,11 +422,26 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
                 let _ = sys::proxy::revert();
                 let _ = core.supervisor.stop().await;
             }
-            let mut endpoints = core
-                .supervisor
-                .start_with_tun(chain, tun)
-                .await
-                .map_err(|e| e.to_string())?;
+            let mut endpoints = match core.supervisor.start_with_tun(chain, tun).await {
+                Ok(ep) => ep,
+                Err(primary_err) => {
+                    if let Some(fb_chain) = fallback_xray_chain {
+                        core.logs.app(
+                            LogLevel::Warn,
+                            format!(
+                                "هسته‌ی Zurvan اجرا یا پایدار نشد ({primary_err})؛ انتقال خودکار به Xray…"
+                            ),
+                        );
+                        let _ = core.supervisor.stop().await;
+                        core.supervisor
+                            .start_with_tun(fb_chain, tun)
+                            .await
+                            .map_err(|e| e.to_string())?
+                    } else {
+                        return Err(primary_err.to_string());
+                    }
+                }
+            };
             let post_res: Result<(), String> = async {
                 if !endpoints.tun_active {
                     match proxy_mode {
@@ -416,23 +482,24 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
     )
 }
 
-async fn fetch_subscription_url(
-    url: String,
+async fn fetch_subscription_once(
+    url: &str,
     socks: Option<u16>,
+    system_proxy: bool,
 ) -> Result<(SubscriptionItem, Vec<StoredConfig>), String> {
-    let body = net::subscription::fetch(&url, socks, socks.is_none())
+    let body = net::subscription::fetch(url, socks, system_proxy)
         .await
         .map_err(|e| e.to_string())?;
-    let items = parse_many(&body.body, Some(&url));
+    let items = parse_many(&body.body, Some(url));
     if items.is_empty() {
         return Err("اشتراک هیچ کانفیگ معتبری برنگرداند.".into());
     }
-    let host = reqwest::Url::parse(&url)
+    let host = reqwest::Url::parse(url)
         .ok()
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_else(|| "Subscription".into());
     let sub = SubscriptionItem {
-        url,
+        url: url.to_owned(),
         title: body.title.filter(|t| !t.trim().is_empty()).unwrap_or(host),
         upload: body.upload,
         download: body.download,
@@ -442,6 +509,41 @@ async fn fetch_subscription_url(
         auto_update_hours: None,
     };
     Ok((sub, items))
+}
+
+async fn fetch_subscription_url(
+    url: String,
+    socks: Option<u16>,
+    mode: SubUpdateMode,
+) -> Result<(SubscriptionItem, Vec<StoredConfig>), String> {
+    match mode {
+        SubUpdateMode::DirectOnly => fetch_subscription_once(&url, None, false).await,
+        SubUpdateMode::ProxyOnly => {
+            if socks.is_some() {
+                fetch_subscription_once(&url, socks, false).await
+            } else {
+                fetch_subscription_once(&url, None, true).await.map_err(|_| {
+                    "پروکسی فعالی در دسترس نیست؛ ابتدا VPN را متصل کنید.".into()
+                })
+            }
+        }
+        SubUpdateMode::DirectThenProxy => {
+            match fetch_subscription_once(&url, None, false).await {
+                Ok(res) => Ok(res),
+                Err(direct_err) => {
+                    if socks.is_some() {
+                        fetch_subscription_once(&url, socks, false)
+                            .await
+                            .map_err(|proxy_err| format!("{direct_err} / {proxy_err}"))
+                    } else {
+                        fetch_subscription_once(&url, None, true)
+                            .await
+                            .map_err(|_| direct_err)
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn measure_configs_real(
@@ -837,8 +939,15 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                     _ => {}
                 }
             } else if Some(id) == app.main_window_id {
-                if let window::Event::CloseRequested = ev {
-                    return update(app, Message::RequestClose);
+                match ev {
+                    window::Event::CloseRequested => {
+                        return update(app, Message::RequestClose);
+                    }
+                    window::Event::Closed => {
+                        app.main_window_id = None;
+                        app.main_window_visible = false;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -860,6 +969,9 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                 tasks.push(window::close(tid));
             }
             if let Some(mid) = app.main_window_id {
+                app.main_window_visible = true;
+                #[cfg(windows)]
+                focus_main_window();
                 tasks.push(Task::batch([
                     window::change_mode(mid, window::Mode::Windowed),
                     window::minimize(mid, false),
@@ -1140,6 +1252,20 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.down_bps = 0.0;
             app.up_bps = 0.0;
             app.logs = app.core.logs.snapshot();
+            if engine == engine::EngineId::Zurvan
+                && app.preferred_core.is_none()
+                && !app.zurvan_fallback_to_xray
+                && app.core.is_core_available(engine::EngineId::Xray)
+                && app.selected_config().is_some()
+            {
+                app.zurvan_fallback_to_xray = true;
+                app.core.logs.app(
+                    LogLevel::Warn,
+                    "هسته‌ی Zurvan ناپایدار بود؛ انتقال خودکار به هسته‌ی Xray…",
+                );
+                app.show_toast("Zurvan ناپایدار بود؛ انتقال خودکار به Xray…", false);
+                return start_selected_connection(app, false);
+            }
             if app.auto_reconnect && app.reconnect_attempts < 3 && app.selected_config().is_some() {
                 app.reconnect_attempts += 1;
                 app.core.logs.app(
@@ -1367,13 +1493,36 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::ToggleAddMenu => {
             app.show_add_menu = !app.show_add_menu;
             app.open_sub_menu_url = None;
+            app.open_sub_update_menu = None;
         }
         Message::CloseAddMenu => {
             app.show_add_menu = false;
         }
         Message::ToggleSubMenu(url) => {
             app.open_sub_menu_url = url;
+            app.open_sub_update_menu = None;
             app.show_add_menu = false;
+        }
+        Message::OpenSubUpdateMenu(target) => {
+            app.open_sub_update_menu = target;
+            app.open_sub_menu_url = None;
+            app.show_add_menu = false;
+        }
+        Message::CopySubLink(url) => {
+            app.open_sub_menu_url = None;
+            let _ = clipboard_win::set_clipboard_string(&url);
+            app.show_toast("لینک اشتراک کپی شد.", false);
+        }
+        Message::ShowSubQr(title, url) => {
+            app.open_sub_menu_url = None;
+            if let Some(matrix) = qr::encode(&url) {
+                app.qr_modal = Some((title, url, matrix));
+            } else {
+                app.show_toast("لینک برای ساخت QR کد بیش از حد طولانی است.", true);
+            }
+        }
+        Message::CloseSubQr => {
+            app.qr_modal = None;
         }
         Message::ImportFromClipboard => {
             app.show_add_menu = false;
@@ -1431,8 +1580,13 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::ToggleProtocolPicker => {
             app.show_add_menu = false;
+            app.open_sub_menu_url = None;
+            app.open_sub_update_menu = None;
             app.show_protocol_picker = !app.show_protocol_picker;
             app.show_add_panel = false;
+        }
+        Message::CloseProtocolPicker => {
+            app.show_protocol_picker = false;
         }
         Message::ToggleManualGroup => app.manual_collapsed = !app.manual_collapsed,
         Message::ToggleSubGroup(url) => {
@@ -1441,9 +1595,33 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             }
         }
         Message::RefreshSubscription(url) => {
+            return update(
+                app,
+                Message::RefreshSubscriptionMode(url, SubUpdateMode::DirectThenProxy),
+            );
+        }
+        Message::RefreshSubscriptionMode(url, mode) => {
             app.open_sub_menu_url = None;
-            app.paste_input = url;
-            return update(app, Message::ImportPaste);
+            app.open_sub_update_menu = None;
+            if app.import_busy {
+                return Task::none();
+            }
+            app.import_busy = true;
+            let label = match mode {
+                SubUpdateMode::DirectOnly => "در حال بروزرسانی بدون پروکسی…",
+                SubUpdateMode::ProxyOnly => "در حال بروزرسانی با پروکسی…",
+                SubUpdateMode::DirectThenProxy => "در حال بروزرسانی اشتراک…",
+            };
+            app.show_toast(label, false);
+            let socks = app
+                .endpoints
+                .as_ref()
+                .and_then(|e| e.socks.as_ref())
+                .map(|s| s.port);
+            return Task::perform(
+                fetch_subscription_url(url, socks, mode),
+                Message::SubscriptionFetched,
+            );
         }
         Message::RemoveSubscription(url) => {
             app.open_sub_menu_url = None;
@@ -1485,11 +1663,24 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             }
         }
         Message::RefreshAllSubscriptions => {
+            return update(
+                app,
+                Message::RefreshAllSubscriptionsMode(SubUpdateMode::DirectThenProxy),
+            );
+        }
+        Message::RefreshAllSubscriptionsMode(mode) => {
+            app.open_sub_update_menu = None;
             if app.import_busy || app.subscriptions.is_empty() {
                 return Task::none();
             }
             app.import_busy = true;
             app.import_feedback = Some("در حال به‌روزرسانی همه‌ی اشتراک‌ها…".into());
+            let label = match mode {
+                SubUpdateMode::DirectOnly => "در حال بروزرسانی همه (بدون پروکسی)…",
+                SubUpdateMode::ProxyOnly => "در حال بروزرسانی همه (با پروکسی)…",
+                SubUpdateMode::DirectThenProxy => "در حال بروزرسانی همه‌ی اشتراک‌ها…",
+            };
+            app.show_toast(label, false);
             let urls: Vec<String> = app.subscriptions.iter().map(|s| s.url.clone()).collect();
             let socks = app
                 .endpoints
@@ -1500,7 +1691,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                 async move {
                     let mut handles = Vec::with_capacity(urls.len());
                     for url in urls {
-                        handles.push(tokio::spawn(fetch_subscription_url(url, socks)));
+                        handles.push(tokio::spawn(fetch_subscription_url(url, socks, mode)));
                     }
                     let mut results = Vec::new();
                     for h in handles {
@@ -1512,6 +1703,123 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                 },
                 Message::SubscriptionsBatchFetched,
             );
+        }
+        Message::ShortcutCopyConfigs => {
+            if app.manual_proto.is_some()
+                || app.show_add_panel
+                || app.editing_sub_url.is_some()
+                || app.show_protocol_picker
+                || app.qr_modal.is_some()
+            {
+                return Task::none();
+            }
+            let links: Vec<String> = if !app.selected_config_ids.is_empty() {
+                app.configs
+                    .iter()
+                    .filter(|c| app.selected_config_ids.contains(&c.id))
+                    .map(|c| c.to_share_link())
+                    .collect()
+            } else if let Some(cfg) = app.selected_config() {
+                vec![cfg.to_share_link()]
+            } else {
+                Vec::new()
+            };
+            if links.is_empty() {
+                app.show_toast("کانفیگی برای کپی انتخاب نشده است.", true);
+            } else {
+                let count = links.len();
+                let joined = links.join("\n");
+                let _ = clipboard_win::set_clipboard_string(&joined);
+                if count == 1 {
+                    app.show_toast("لینک کانفیگ کپی شد.", false);
+                } else {
+                    app.show_toast(format!("{count} کانفیگ کپی شد."), false);
+                }
+            }
+        }
+        Message::ShortcutPasteConfigs => {
+            if app.manual_proto.is_some()
+                || app.show_add_panel
+                || app.editing_sub_url.is_some()
+                || app.show_protocol_picker
+                || app.qr_modal.is_some()
+            {
+                return Task::none();
+            }
+            return update(app, Message::ImportFromClipboard);
+        }
+        Message::ShortcutPingConfigs => {
+            if app.manual_proto.is_some()
+                || app.show_add_panel
+                || app.editing_sub_url.is_some()
+                || app.show_protocol_picker
+                || app.qr_modal.is_some()
+            {
+                return Task::none();
+            }
+            if !app.selected_config_ids.is_empty() {
+                let ids: Vec<String> = app
+                    .configs
+                    .iter()
+                    .filter(|c| app.selected_config_ids.contains(&c.id))
+                    .map(|c| c.id.clone())
+                    .collect();
+                if !ids.is_empty() {
+                    return start_ping_batch(app, ids);
+                }
+            } else if let Some(cfg) = app.selected_config().cloned() {
+                return spawn_ping_single(app, cfg);
+            }
+        }
+        Message::ShortcutSelectAllConfigs => {
+            if app.manual_proto.is_some()
+                || app.show_add_panel
+                || app.editing_sub_url.is_some()
+                || app.show_protocol_picker
+                || app.qr_modal.is_some()
+                || app.configs.is_empty()
+            {
+                return Task::none();
+            }
+            if app.selected_config_ids.len() == app.configs.len() {
+                app.selected_config_ids.clear();
+            } else {
+                app.selected_config_ids = app.configs.iter().map(|c| c.id.clone()).collect();
+                let n = app.selected_config_ids.len();
+                app.show_toast(format!("{n} کانفیگ انتخاب شد (Ctrl+C کپی · Ctrl+T پینگ · Del حذف)"), false);
+            }
+        }
+        Message::ShortcutDeleteSelectedConfigs => {
+            if !app.selected_config_ids.is_empty() {
+                let to_remove = std::mem::take(&mut app.selected_config_ids);
+                let count = to_remove.len();
+                app.configs.retain(|c| !to_remove.contains(&c.id));
+                if let Some(sel) = &app.selected_config_id {
+                    if !app.configs.iter().any(|c| &c.id == sel) {
+                        app.selected_config_id = app.configs.first().map(|c| c.id.clone());
+                    }
+                }
+                app.save_configs();
+                app.show_toast(format!("{count} کانفیگ حذف شد."), false);
+            }
+        }
+        Message::ClearMultiSelect => {
+            app.selected_config_ids.clear();
+        }
+        Message::CloseActivePopup => {
+            if app.qr_modal.is_some() {
+                app.qr_modal = None;
+            } else if app.show_protocol_picker {
+                app.show_protocol_picker = false;
+            } else if app.open_sub_menu_url.is_some() {
+                app.open_sub_menu_url = None;
+            } else if app.open_sub_update_menu.is_some() {
+                app.open_sub_update_menu = None;
+            } else if app.show_add_menu {
+                app.show_add_menu = false;
+            } else if !app.selected_config_ids.is_empty() {
+                app.selected_config_ids.clear();
+            }
         }
         Message::RemoveManualConfigs => {
             app.configs.retain(|c| c.sub_url.is_some());
@@ -1758,6 +2066,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                             extra,
                             ping_ms: None,
                             sub_url: None,
+                            raw_uri: None,
                         };
                         let id = item.id.clone();
                         app.configs.push(item);
@@ -1799,7 +2108,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                         .and_then(|e| e.socks.as_ref())
                         .map(|s| s.port);
                     return Task::perform(
-                        fetch_subscription_url(url, socks),
+                        fetch_subscription_url(url, socks, SubUpdateMode::DirectThenProxy),
                         Message::SubscriptionFetched,
                     );
                 }
@@ -1886,6 +2195,10 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::SelectConfig(id) => {
             let changed = app.selected_config_id.as_deref() != Some(id.as_str());
             app.selected_config_id = Some(id);
+            app.selected_config_ids.clear();
+            if changed {
+                app.zurvan_fallback_to_xray = false;
+            }
             app.save_configs();
             app.server_picker_open = false;
             if changed && app.power == PowerState::On {
@@ -1978,6 +2291,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::SetPreferredCore(core) => {
             app.preferred_core = core;
+            app.zurvan_fallback_to_xray = false;
             app.save_settings();
         }
         Message::RefreshCoreStatuses => {
@@ -2726,7 +3040,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::CheckForUpdates => {
             if matches!(
                 app.update_state,
-                UpdateState::Checking | UpdateState::Downloading(_) | UpdateState::Applying
+                UpdateState::Checking | UpdateState::Downloading { .. } | UpdateState::Applying
             ) {
                 return Task::none();
             }
@@ -2750,23 +3064,42 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::UpdateChecked(res) => match res {
             Ok(net::updater::UpdateCheckOutcome::UpToDate(_)) => {
                 app.update_state = UpdateState::UpToDate;
+                app.update_modal_open = false;
                 let tr = i18n::strings(app.lang);
                 app.show_toast(tr.about_update_uptodate, false);
             }
             Ok(net::updater::UpdateCheckOutcome::Available(info)) => {
                 app.update_state = UpdateState::Available(info);
+                app.update_modal_open = true;
             }
             Err(err) => {
                 app.update_state = UpdateState::Error(err.clone());
                 app.show_toast(err, true);
             }
         },
+        Message::OpenUpdateModal => {
+            app.update_modal_open = true;
+        }
+        Message::CloseUpdateModal => {
+            if !matches!(
+                app.update_state,
+                UpdateState::Downloading { .. } | UpdateState::Applying
+            ) {
+                app.update_modal_open = false;
+            }
+        }
         Message::DownloadAndInstallUpdate => {
             let info = match &app.update_state {
                 UpdateState::Available(info) => info.clone(),
                 _ => return Task::none(),
             };
-            app.update_state = UpdateState::Downloading(info.clone());
+            let total = info.asset.as_ref().map(|a| a.size).unwrap_or(0);
+            app.update_modal_open = true;
+            app.update_state = UpdateState::Downloading {
+                info: info.clone(),
+                downloaded: 0,
+                total,
+            };
             let socks = (app.power == PowerState::On)
                 .then(|| {
                     app.endpoints
@@ -2774,14 +3107,35 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                         .and_then(|e| e.socks.as_ref().map(|s| s.port))
                 })
                 .flatten();
-            return Task::perform(
-                async move {
-                    net::updater::download_update(&info, socks)
-                        .await
-                        .map_err(|e| e.to_string())
-                },
-                Message::UpdateDownloaded,
+            return Task::run(
+                iced::stream::channel(32, move |mut output| async move {
+                    let tx = std::sync::Mutex::new(output.clone());
+                    let res = net::updater::download_update_with_progress(
+                        &info,
+                        socks,
+                        move |dl, tot| {
+                            if let Ok(mut guard) = tx.lock() {
+                                let _ = guard.try_send(Message::UpdateDownloadProgress(dl, tot));
+                            }
+                        },
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+                    let _ = output.try_send(Message::UpdateDownloaded(res));
+                }),
+                |msg| msg,
             );
+        }
+        Message::UpdateDownloadProgress(dl, tot) => {
+            if let UpdateState::Downloading {
+                downloaded, total, ..
+            } = &mut app.update_state
+            {
+                *downloaded = dl;
+                if tot > 0 {
+                    *total = tot;
+                }
+            }
         }
         Message::UpdateDownloaded(res) => match res {
             Ok((path, asset)) => {
@@ -2863,11 +3217,43 @@ fn subscription(app: &App) -> Subscription<Message> {
             matches!(key, iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape))
                 .then_some(Message::TrayEscape)
         }));
+    } else if app.main_window_visible && app.tab == Tab::Configs && app.vpn_tab == VpnSubTab::Connections {
+        subs.push(iced::event::listen_with(|event, status, _id| {
+            if status == iced::event::Status::Captured {
+                return None;
+            }
+            if let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                physical_key,
+                modifiers,
+                ..
+            }) = event
+            {
+                use iced::keyboard::key::{Code, Physical};
+                if let Physical::Code(code) = physical_key {
+                    if code == Code::Escape {
+                        return Some(Message::CloseActivePopup);
+                    }
+                    if modifiers.control() && !modifiers.alt() {
+                        return match code {
+                            Code::KeyC => Some(Message::ShortcutCopyConfigs),
+                            Code::KeyV => Some(Message::ShortcutPasteConfigs),
+                            Code::KeyT => Some(Message::ShortcutPingConfigs),
+                            Code::KeyA => Some(Message::ShortcutSelectAllConfigs),
+                            _ => None,
+                        };
+                    }
+                    if code == Code::Delete {
+                        return Some(Message::ShortcutDeleteSelectedConfigs);
+                    }
+                }
+            }
+            None
+        }));
     }
     if app.is_width_animating() {
         subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::WidthAnimTick));
     }
-    if app.tab == Tab::Speed && app.main_window_id.is_some() {
+    if app.tab == Tab::Speed && app.main_window_visible {
         let target = if app.speed_phase == SpeedPhase::Done {
             app.speed_result
                 .as_ref()
@@ -2963,6 +3349,8 @@ fn view(app: &App, id: window::Id) -> Element<'_, Message> {
 
     if app.welcome_open {
         root_stack = root_stack.push(screens::home::view_welcome_dialog(app, p));
+    } else if app.update_modal_open {
+        root_stack = root_stack.push(screens::home::view_update_dialog(app, p));
     } else if app.close_dialog_open {
         root_stack = root_stack.push(screens::home::view_close_dialog(app.lang, p));
     } else if app.reset_confirm_open {

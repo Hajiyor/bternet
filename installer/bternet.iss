@@ -1,7 +1,7 @@
 ; BterNet Windows Installer Script (Inno Setup 6)
 
 #ifndef AppVersion
-  #define AppVersion "0.0.1-beta"
+  #define AppVersion "0.0.2"
 #endif
 #ifndef StageDir
   #define StageDir "..\dist"

@@ -19,8 +19,8 @@ use crate::engine::Protocol;
 use crate::icons;
 use crate::share_links::{StoredConfig, ALL_PROTOCOLS};
 use crate::state::{
-    format_bytes, App, DnsTunnelPreset, Message, PowerState, SubscriptionItem, Tab, VpnSubTab,
-    DNS_PRESETS,
+    format_bytes, App, DnsTunnelPreset, Message, PowerState, SubUpdateMenuTarget, SubUpdateMode,
+    SubscriptionItem, Tab, VpnSubTab, DNS_PRESETS,
 };
 use crate::theme::{
     card2_style, card_style, divider, fa, ghost_btn_style, input_style, mono, primary_btn_style, s,
@@ -159,6 +159,36 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             });
 
         root = root.push(backdrop).push(floating);
+    }
+
+    // Scrollable Manual Protocol Picker Popup Modal
+    if conns && app.show_protocol_picker {
+        root = root.push(view_protocol_picker_modal(p));
+    }
+
+    // Subscription 3-Dots Floating Popup Menu (Copy, QR, Update, Edit, Delete)
+    if conns {
+        if let Some(sub_url) = &app.open_sub_menu_url {
+            let sub_title = app
+                .subscriptions
+                .iter()
+                .find(|s| &s.url == sub_url)
+                .map(|s| s.title.clone())
+                .unwrap_or_else(|| "اشتراک".into());
+            root = root.push(view_sub_context_popup(p, sub_title, sub_url.clone()));
+        }
+    }
+
+    // Subscription Update Right-Click Popup Menu (Direct vs Proxy)
+    if conns {
+        if let Some(target) = &app.open_sub_update_menu {
+            root = root.push(view_sub_update_popup(p, target.clone()));
+        }
+    }
+
+    // Subscription QR Code Modal
+    if let Some((title, url, matrix)) = &app.qr_modal {
+        root = root.push(view_qr_modal(p, title, url, matrix));
     }
 
     root.into()
@@ -640,18 +670,21 @@ fn view_connections_toolbar<'a>(app: &'a App, p: Palette) -> Element<'a, Message
         left_actions = left_actions.push(ping_all_btn);
     }
     if !app.subscriptions.is_empty() {
-        let refresh_all_btn = button(
-            container(icons::icon(icons::REFRESH, 13.0, p.blue))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Horizontal::Center)
-                .align_y(Vertical::Center),
+        let refresh_all_btn = mouse_area(
+            button(
+                container(icons::icon(icons::REFRESH, 13.0, p.blue))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Horizontal::Center)
+                    .align_y(Vertical::Center),
+            )
+            .width(btn_h)
+            .height(btn_h)
+            .padding(0)
+            .on_press(Message::RefreshAllSubscriptions)
+            .style(ghost_btn_style(p, 8.0)),
         )
-        .width(btn_h)
-        .height(btn_h)
-        .padding(0)
-        .on_press(Message::RefreshAllSubscriptions)
-        .style(ghost_btn_style(p, 8.0));
+        .on_right_press(Message::OpenSubUpdateMenu(Some(SubUpdateMenuTarget::All)));
         left_actions = left_actions.push(refresh_all_btn);
     }
 
@@ -668,6 +701,68 @@ fn view_connections_list<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     }
 
     let mut col = Column::new().spacing(s(10.0)).width(Length::Fill);
+
+    // Multi-select action bar (when Ctrl+A is active)
+    if !app.selected_config_ids.is_empty() {
+        let sel_count = app.selected_config_ids.len();
+        let multi_bar = container(
+            row![
+                button(txt("لغو", 10.0, Weight::Semibold, p.muted))
+                    .padding(Padding::from([s(4.5), s(9.0)]))
+                    .on_press(Message::ClearMultiSelect)
+                    .style(ghost_btn_style(p, 7.0)),
+                button(
+                    row![
+                        txt("حذف", 10.0, Weight::Semibold, p.red),
+                        icons::icon(icons::TRASH, 12.0, p.red),
+                    ]
+                    .spacing(s(4.0))
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([s(4.5), s(9.0)]))
+                .on_press(Message::ShortcutDeleteSelectedConfigs)
+                .style(ghost_btn_style(p, 7.0)),
+                button(
+                    row![
+                        txt("پینگ", 10.0, Weight::Semibold, p.accent),
+                        icons::icon(icons::PING, 12.0, p.accent),
+                    ]
+                    .spacing(s(4.0))
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([s(4.5), s(9.0)]))
+                .on_press(Message::ShortcutPingConfigs)
+                .style(ghost_btn_style(p, 7.0)),
+                button(
+                    row![
+                        txt("کپی", 10.0, Weight::Semibold, p.blue),
+                        icons::icon(icons::COPY, 12.0, p.blue),
+                    ]
+                    .spacing(s(4.0))
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([s(4.5), s(9.0)]))
+                .on_press(Message::ShortcutCopyConfigs)
+                .style(ghost_btn_style(p, 7.0)),
+                horizontal_space(),
+                txt(format!("{sel_count} مورد انتخاب شده"), 10.8, Weight::Bold, p.accent),
+            ]
+            .spacing(s(5.0))
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding(Padding::from([s(7.0), s(10.0)]))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.chip_bg)),
+            border: Border {
+                color: p.chip_bd,
+                width: 1.0,
+                radius: s(10.0).into(),
+            },
+            ..Default::default()
+        });
+        col = col.push(multi_bar);
+    }
 
     // Paste / Sub-link box when requested
     if app.show_add_panel {
@@ -705,46 +800,9 @@ fn view_connections_list<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         col = col.push(paste_box);
     }
 
-    // All 20 protocols picker
-    if app.show_protocol_picker {
-        let mut grid = Column::new().spacing(s(6.0)).width(Length::Fill);
-        grid = grid.push(
-            container(txt("انتخاب پروتکل (همه‌ی ۲۰ پروتکل)", 11.5, Weight::Bold, p.accent))
-                .width(Length::Fill)
-                .align_x(Horizontal::Right),
-        );
-        for chunk in ALL_PROTOCOLS.chunks(2) {
-            let mut r = row![].spacing(s(6.0)).width(Length::Fill);
-            for &(proto, name, desc) in chunk {
-                r = r.push(
-                    button(
-                        column![
-                            txt(name, 11.0, Weight::Bold, p.text),
-                            txt(desc, 9.5, Weight::Normal, p.muted),
-                        ]
-                        .spacing(s(2.0))
-                        .align_x(Alignment::End)
-                        .width(Length::Fill),
-                    )
-                    .width(Length::Fill)
-                    .padding(Padding::from([s(8.0), s(10.0)]))
-                    .on_press(Message::PickManualProtocol(proto, name))
-                    .style(ghost_btn_style(p, 10.0)),
-                );
-            }
-            grid = grid.push(r);
-        }
-        col = col.push(
-            container(grid)
-                .width(Length::Fill)
-                .padding(s(10.0))
-                .style(card_style(p, 12.0)),
-        );
-    }
-
     // Empty state
     let manual: Vec<&StoredConfig> = app.configs.iter().filter(|c| c.sub_url.is_none()).collect();
-    if manual.is_empty() && app.subscriptions.is_empty() && !app.show_add_panel && !app.show_protocol_picker {
+    if manual.is_empty() && app.subscriptions.is_empty() && !app.show_add_panel {
         col = col.push(
             container(
                 column![
@@ -929,8 +987,10 @@ fn add_menu_item<'a>(
 
 /// Flat, borderless config row designed to sit cleanly inside a group card without box-in-box nesting.
 fn view_config_row<'a>(app: &'a App, p: Palette, cfg: &'a StoredConfig) -> Element<'a, Message> {
-    let selected = app.selected_config_id.as_deref() == Some(cfg.id.as_str());
-    let is_connected = selected && app.power == PowerState::On;
+    let selected = app.selected_config_id.as_deref() == Some(cfg.id.as_str())
+        || app.selected_config_ids.contains(&cfg.id);
+    let is_connected =
+        app.selected_config_id.as_deref() == Some(cfg.id.as_str()) && app.power == PowerState::On;
     let summary = format!(
         "{} · {} · {}",
         cfg.proto_label,
@@ -1167,13 +1227,17 @@ fn view_subscription_card<'a>(
         p.accent,
         Message::TestGroupConfigs(Some(sub.url.clone())),
     );
-    let refresh_btn = icon_action_btn(
+    let refresh_btn: Element<'a, Message> = mouse_area(icon_action_btn(
         p,
         icons::REFRESH,
         14.0,
         p.blue,
         Message::RefreshSubscription(sub.url.clone()),
-    );
+    ))
+    .on_right_press(Message::OpenSubUpdateMenu(Some(
+        SubUpdateMenuTarget::Single(sub.url.clone()),
+    )))
+    .into();
 
     let count_pill = container(txt(format!("{} کانفیگ", cfgs.len()), 9.2, Weight::Bold, p.accent))
         .padding(Padding::from([s(1.5), s(7.0)]))
@@ -1272,73 +1336,6 @@ fn view_subscription_card<'a>(
 
     let mut card_col = column![header_btn].width(Length::Fill);
 
-    if menu_open {
-        let sub_action_btn = |label: &'static str, icon_data: &'static [u8], color: Color, msg: Message| {
-            button(
-                container(
-                    row![
-                        txt(label, 10.6, Weight::Semibold, color).wrapping(Wrapping::None),
-                        icons::icon(icon_data, 13.0, color),
-                    ]
-                    .spacing(s(5.0))
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .align_x(Horizontal::Center),
-            )
-            .width(Length::Fill)
-            .padding(Padding::from([s(6.5), s(8.0)]))
-            .on_press(msg)
-            .style(move |_, status| button::Style {
-                background: Some(Background::Color(match status {
-                    button::Status::Hovered => crate::theme::with_alpha(color, 0.14),
-                    button::Status::Pressed => crate::theme::with_alpha(color, 0.20),
-                    _ => crate::theme::with_alpha(color, 0.06),
-                })),
-                border: Border {
-                    color: crate::theme::with_alpha(color, 0.22),
-                    width: 1.0,
-                    radius: s(8.0).into(),
-                },
-                ..Default::default()
-            })
-        };
-
-        card_col = card_col.push(divider(p.border2)).push(
-            container(
-                row![
-                    sub_action_btn(
-                        "حذف اشتراک",
-                        icons::TRASH,
-                        p.red,
-                        Message::RemoveSubscription(sub.url.clone()),
-                    ),
-                    sub_action_btn(
-                        "بروزرسانی",
-                        icons::REFRESH,
-                        p.blue,
-                        Message::RefreshSubscription(sub.url.clone()),
-                    ),
-                    sub_action_btn(
-                        "ویرایش",
-                        icons::NAV_SETTINGS,
-                        p.text,
-                        Message::StartEditSubUrl(sub.url.clone()),
-                    ),
-                ]
-                .spacing(s(6.0))
-                .align_y(Alignment::Center)
-                .width(Length::Fill),
-            )
-            .width(Length::Fill)
-            .padding(Padding::from([s(7.0), s(10.0)]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(crate::theme::with_alpha(p.panel2, 0.65))),
-                ..Default::default()
-            }),
-        );
-    }
-
     if app.editing_sub_url.as_deref() == Some(sub.url.as_str()) {
         card_col = card_col.push(divider(p.border2)).push(
             container(
@@ -1404,6 +1401,457 @@ fn view_subscription_card<'a>(
     container(card_col)
         .width(Length::Fill)
         .style(card_style(p, 13.0))
+        .into()
+}
+
+/// Centered scrollable popup modal for picking one of the 20 protocols for manual creation.
+fn view_protocol_picker_modal<'a>(p: Palette) -> Element<'a, Message> {
+    let backdrop = mouse_area(
+        container(horizontal_space())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Background::Color(with_alpha(Color::BLACK, 0.56))),
+                ..Default::default()
+            }),
+    )
+    .on_press(Message::CloseProtocolPicker);
+
+    let close_btn = button(
+        container(icons::icon(icons::CLOSE, 11.5, p.muted))
+            .width(Length::Fixed(s(26.0)))
+            .height(Length::Fixed(s(26.0)))
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center),
+    )
+    .padding(0)
+    .on_press(Message::CloseProtocolPicker)
+    .style(ghost_btn_style(p, 8.0));
+
+    let header = row![
+        close_btn,
+        horizontal_space(),
+        column![
+            txt("انتخاب پروتکل (افزودن دستی)", 13.0, Weight::Bold, p.text),
+            txt("پروتکل مورد نظر را انتخاب کنید", 9.8, Weight::Normal, p.muted),
+        ]
+        .align_x(Alignment::End)
+        .spacing(s(1.5)),
+    ]
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    let mut grid = Column::new().spacing(s(6.0)).width(Length::Fill);
+    for chunk in ALL_PROTOCOLS.chunks(2) {
+        let mut r = row![].spacing(s(6.0)).width(Length::Fill);
+        for &(proto, name, desc) in chunk {
+            r = r.push(
+                button(
+                    column![
+                        txt(name, 11.2, Weight::Bold, p.text),
+                        txt(desc, 9.3, Weight::Normal, p.muted),
+                    ]
+                    .spacing(s(2.0))
+                    .align_x(Alignment::End)
+                    .width(Length::Fill),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([s(8.5), s(10.0)]))
+                .on_press(Message::PickManualProtocol(proto, name))
+                .style(ghost_btn_style(p, 10.0)),
+            );
+        }
+        grid = grid.push(r);
+    }
+
+    let list_scroll = scrollable(container(grid).padding(Padding {
+        top: s(2.0),
+        right: s(8.0),
+        bottom: s(2.0),
+        left: 0.0,
+    }))
+    .direction(vscroll_dir())
+    .style(scroll_style(p))
+    .width(Length::Fill)
+    .height(Length::Fixed(s(360.0)));
+
+    let modal_card = container(
+        column![header, divider(p.border2), list_scroll]
+            .spacing(s(10.0))
+            .width(Length::Fill),
+    )
+    .width(Length::Fixed(s(440.0)))
+    .padding(s(14.0))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(p.menu_bg)),
+        border: Border {
+            color: p.border,
+            width: 1.0,
+            radius: s(14.0).into(),
+        },
+        shadow: Shadow {
+            color: with_alpha(Color::BLACK, 0.55),
+            offset: Vector::new(0.0, s(10.0)),
+            blur_radius: s(28.0),
+        },
+        ..Default::default()
+    });
+
+    let centered = container(modal_card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center);
+
+    Stack::new()
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .push(backdrop)
+        .push(centered)
+        .into()
+}
+
+/// Floating popup menu for Subscription 3-dots button (Copy Link, QR Code, Update, Edit, Delete).
+fn view_sub_context_popup<'a>(p: Palette, title: String, url: String) -> Element<'a, Message> {
+    let backdrop = mouse_area(
+        container(horizontal_space())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Background::Color(with_alpha(Color::BLACK, 0.42))),
+                ..Default::default()
+            }),
+    )
+    .on_press(Message::ToggleSubMenu(None));
+
+    let close_btn = button(
+        container(icons::icon(icons::CLOSE, 10.5, p.muted))
+            .width(Length::Fixed(s(22.0)))
+            .height(Length::Fixed(s(22.0)))
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center),
+    )
+    .padding(0)
+    .on_press(Message::ToggleSubMenu(None))
+    .style(ghost_btn_style(p, 6.0));
+
+    let menu = container(
+        column![
+            row![
+                close_btn,
+                horizontal_space(),
+                txt(truncate_chars(&title, 22), 11.5, Weight::Bold, p.text),
+            ]
+            .align_y(Alignment::Center)
+            .padding(Padding::from([s(4.0), s(6.0)])),
+            divider(p.border2),
+            add_menu_item(
+                p,
+                "کپی کردن لینک",
+                icons::COPY,
+                p.accent,
+                Message::CopySubLink(url.clone()),
+            ),
+            add_menu_item(
+                p,
+                "نمایش QR کد",
+                icons::QR_CODE,
+                p.blue,
+                Message::ShowSubQr(title, url.clone()),
+            ),
+            add_menu_item(
+                p,
+                "بروزرسانی اشتراک",
+                icons::REFRESH,
+                p.blue,
+                Message::RefreshSubscription(url.clone()),
+            ),
+            add_menu_item(
+                p,
+                "ویرایش اشتراک",
+                icons::NAV_SETTINGS,
+                p.muted,
+                Message::StartEditSubUrl(url.clone()),
+            ),
+            divider(p.border2),
+            button(
+                row![
+                    horizontal_space(),
+                    txt("حذف اشتراک", 11.5, Weight::Semibold, p.red),
+                    icons::icon(icons::TRASH, 15.0, p.red),
+                ]
+                .spacing(s(10.0))
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding(Padding::from([s(8.5), s(10.0)]))
+            .on_press(Message::RemoveSubscription(url))
+            .style(move |_, status| button::Style {
+                background: match status {
+                    button::Status::Hovered => Some(Background::Color(with_alpha(p.red, 0.14))),
+                    _ => None,
+                },
+                border: Border {
+                    radius: s(8.0).into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        ]
+        .spacing(s(3.0)),
+    )
+    .width(Length::Fixed(s(226.0)))
+    .padding(s(8.0))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(p.menu_bg)),
+        border: Border {
+            color: p.border,
+            width: 1.0,
+            radius: s(13.0).into(),
+        },
+        shadow: Shadow {
+            color: with_alpha(Color::BLACK, 0.50),
+            offset: Vector::new(0.0, s(8.0)),
+            blur_radius: s(24.0),
+        },
+        ..Default::default()
+    });
+
+    let centered = container(menu)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center);
+
+    Stack::new()
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .push(backdrop)
+        .push(centered)
+        .into()
+}
+
+/// Floating popup menu shown on right-clicking the subscription update button (Direct vs Proxy).
+fn view_sub_update_popup<'a>(p: Palette, target: SubUpdateMenuTarget) -> Element<'a, Message> {
+    let backdrop = mouse_area(
+        container(horizontal_space())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Background::Color(with_alpha(Color::BLACK, 0.35))),
+                ..Default::default()
+            }),
+    )
+    .on_press(Message::OpenSubUpdateMenu(None));
+
+    let (direct_msg, proxy_msg, heading) = match target {
+        SubUpdateMenuTarget::Single(url) => (
+            Message::RefreshSubscriptionMode(url.clone(), SubUpdateMode::DirectOnly),
+            Message::RefreshSubscriptionMode(url, SubUpdateMode::ProxyOnly),
+            "روش بروزرسانی اشتراک",
+        ),
+        SubUpdateMenuTarget::All => (
+            Message::RefreshAllSubscriptionsMode(SubUpdateMode::DirectOnly),
+            Message::RefreshAllSubscriptionsMode(SubUpdateMode::ProxyOnly),
+            "روش بروزرسانی همه‌ی اشتراک‌ها",
+        ),
+    };
+
+    let menu = container(
+        column![
+            container(txt(heading, 10.8, Weight::Bold, p.muted))
+                .width(Length::Fill)
+                .align_x(Horizontal::Right)
+                .padding(Padding::from([s(4.0), s(8.0)])),
+            divider(p.border2),
+            add_menu_item(p, "آپدیت بدون پروکسی", icons::REFRESH, p.accent, direct_msg),
+            add_menu_item(p, "آپدیت با پروکسی", icons::SHIELD, p.blue, proxy_msg),
+        ]
+        .spacing(s(3.0)),
+    )
+    .width(Length::Fixed(s(220.0)))
+    .padding(s(8.0))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(p.menu_bg)),
+        border: Border {
+            color: p.border,
+            width: 1.0,
+            radius: s(13.0).into(),
+        },
+        shadow: Shadow {
+            color: with_alpha(Color::BLACK, 0.50),
+            offset: Vector::new(0.0, s(8.0)),
+            blur_radius: s(24.0),
+        },
+        ..Default::default()
+    });
+
+    let centered = container(menu)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center);
+
+    Stack::new()
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .push(backdrop)
+        .push(centered)
+        .into()
+}
+
+/// Centered modal displaying a crisp, scannable QR code for a subscription link.
+fn view_qr_modal<'a>(
+    p: Palette,
+    title: &'a str,
+    url: &'a str,
+    matrix: &'a crate::qr::QrMatrix,
+) -> Element<'a, Message> {
+    struct QrCanvas<'a> {
+        matrix: &'a crate::qr::QrMatrix,
+    }
+    impl<'a> canvas::Program<Message> for QrCanvas<'a> {
+        type State = ();
+        fn draw(
+            &self,
+            _state: &Self::State,
+            renderer: &Renderer,
+            _theme: &Theme,
+            bounds: Rectangle,
+            _cursor: iced::mouse::Cursor,
+        ) -> Vec<Geometry> {
+            let mut frame = canvas::Frame::new(renderer, bounds.size());
+            frame.fill_rectangle(Point::ORIGIN, bounds.size(), Color::WHITE);
+            let quiet = 4usize;
+            let total = (self.matrix.size + quiet * 2) as f32;
+            let side = bounds.width.min(bounds.height);
+            let cell = side / total;
+            let ox = (bounds.width - side) * 0.5;
+            let oy = (bounds.height - side) * 0.5;
+            for y in 0..self.matrix.size {
+                for x in 0..self.matrix.size {
+                    if self.matrix.get(x, y) {
+                        frame.fill_rectangle(
+                            Point::new(
+                                ox + (x + quiet) as f32 * cell,
+                                oy + (y + quiet) as f32 * cell,
+                            ),
+                            iced::Size::new(cell.ceil(), cell.ceil()),
+                            Color::BLACK,
+                        );
+                    }
+                }
+            }
+            vec![frame.into_geometry()]
+        }
+    }
+
+    let backdrop = mouse_area(
+        container(horizontal_space())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Background::Color(with_alpha(Color::BLACK, 0.58))),
+                ..Default::default()
+            }),
+    )
+    .on_press(Message::CloseSubQr);
+
+    let close_btn = button(
+        container(icons::icon(icons::CLOSE, 11.0, p.muted))
+            .width(Length::Fixed(s(26.0)))
+            .height(Length::Fixed(s(26.0)))
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center),
+    )
+    .padding(0)
+    .on_press(Message::CloseSubQr)
+    .style(ghost_btn_style(p, 8.0));
+
+    let qr_box = container(
+        Canvas::new(QrCanvas { matrix })
+            .width(Length::Fixed(s(220.0)))
+            .height(Length::Fixed(s(220.0))),
+    )
+    .padding(s(8.0))
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::WHITE)),
+        border: Border {
+            radius: s(12.0).into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+
+    let modal_card = container(
+        column![
+            row![
+                close_btn,
+                horizontal_space(),
+                txt(truncate_chars(title, 24), 12.5, Weight::Bold, p.text),
+            ]
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+            divider(p.border2),
+            container(qr_box)
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
+            row![
+                button(txt("بستن", 11.0, Weight::Semibold, p.muted))
+                    .padding(Padding::from([s(7.5), s(14.0)]))
+                    .on_press(Message::CloseSubQr)
+                    .style(ghost_btn_style(p, 9.0)),
+                button(
+                    container(
+                        row![
+                            txt("کپی لینک", 11.0, Weight::Bold, p.on_accent),
+                            icons::icon(icons::COPY, 13.0, p.on_accent),
+                        ]
+                        .spacing(s(5.0))
+                        .align_y(Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .align_x(Horizontal::Center),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([s(7.5), s(14.0)]))
+                .on_press(Message::CopySubLink(url.to_owned()))
+                .style(primary_btn_style(p, 9.0)),
+            ]
+            .spacing(s(8.0))
+            .width(Length::Fill),
+        ]
+        .spacing(s(12.0))
+        .align_x(Alignment::Center),
+    )
+    .width(Length::Fixed(s(290.0)))
+    .padding(s(14.0))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(p.menu_bg)),
+        border: Border {
+            color: p.border,
+            width: 1.0,
+            radius: s(14.0).into(),
+        },
+        shadow: Shadow {
+            color: with_alpha(Color::BLACK, 0.55),
+            offset: Vector::new(0.0, s(10.0)),
+            blur_radius: s(28.0),
+        },
+        ..Default::default()
+    });
+
+    let centered = container(modal_card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center);
+
+    Stack::new()
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .push(backdrop)
+        .push(centered)
         .into()
 }
 
@@ -2165,11 +2613,22 @@ fn view_tunnel_resolver_card<'a>(app: &'a App, p: Palette) -> Element<'a, Messag
     .on_press(Message::ScanTunnelResolvers)
     .style(primary_btn_style(p, 9.0));
 
+    let pool_count = crate::net::dns_probe::total_resolver_pool_count();
     let header = row![
         scan_btn,
         horizontal_space(),
         status_pill,
-        txt("ریزالورهای تونل DNS", 12.8, Weight::Bold, p.text),
+        column![
+            txt("ریزالورهای تونل DNS", 12.8, Weight::Bold, p.text),
+            txt(
+                format!("{pool_count} ریزالور در لیست اسکن"),
+                9.5,
+                Weight::Normal,
+                p.muted,
+            ),
+        ]
+        .align_x(Alignment::End)
+        .spacing(s(1.5)),
     ]
     .spacing(s(8.0))
     .align_y(Alignment::Center);
@@ -2240,9 +2699,36 @@ fn view_tunnel_resolver_card<'a>(app: &'a App, p: Palette) -> Element<'a, Messag
     .width(Length::Fill);
 
     if !app.resolver_results.is_empty() {
+        let total_scanned = app.resolver_results.len();
+        let healthy_txt = app
+            .resolver_results
+            .iter()
+            .filter(|r| r.ms.is_some() && !r.hijacked && r.txt_ok)
+            .count();
+        card_col = card_col.push(divider(p.border2)).push(
+            container(
+                row![
+                    txt(
+                        format!("نمایش ۵۰ مورد برتر از {total_scanned}"),
+                        9.5,
+                        Weight::Normal,
+                        p.muted,
+                    ),
+                    horizontal_space(),
+                    txt(
+                        format!("{healthy_txt} ریزالور سالم (TXT)"),
+                        10.2,
+                        Weight::Bold,
+                        p.accent,
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([s(6.0), s(12.0)])),
+        );
         card_col = card_col.push(divider(p.border2));
         let mut shown = 0usize;
-        for res in app.resolver_results.iter().take(16) {
+        for res in app.resolver_results.iter().take(50) {
             if shown > 0 {
                 card_col = card_col.push(divider(crate::theme::with_alpha(p.border2, 0.55)));
             }

@@ -150,6 +150,18 @@ fn inspect_reply(reply: &[u8], request: &[u8]) -> Option<(bool, bool, u8)> {
     Some((expected, code & 0x20 != 0, code & 0xf))
 }
 
+/// Extended bulk DNS resolver list (7,600+ community & ISP IPv4 resolvers) bundled for scanning.
+pub const BULK_DNS_RESOLVERS: &str = include_str!("../../assets/dns_resolvers.txt");
+
+/// Total number of unique built-in resolvers in the scanner pool.
+pub fn total_resolver_pool_count() -> usize {
+    TUNNEL_RESOLVER_CANDIDATES.len()
+        + BULK_DNS_RESOLVERS
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count()
+}
+
 /// Curated Iran ISP + anti-sanction + global UDP-53 resolvers for DNS tunneling survival.
 pub const TUNNEL_RESOLVER_CANDIDATES: &[(&str, &str)] = &[
     // Iran domestic & anti-sanction resolvers (often stay reachable during strict blackouts)
@@ -286,7 +298,7 @@ async fn probe_tunnel_resolver(
     // 1) UDP A query for example.com (checks reachability + anti-hijack)
     let req_a = make_query_type("example.com", 1);
     let started = Instant::now();
-    let reply_a = tokio::time::timeout(Duration::from_millis(1100), query_udp(endpoint, &req_a))
+    let reply_a = tokio::time::timeout(Duration::from_millis(650), query_udp(endpoint, &req_a))
         .await
         .ok()
         .flatten();
@@ -331,7 +343,7 @@ async fn probe_tunnel_resolver(
 
     // 2) UDP TXT query for cloudflare.com (verifies TXT forwarding required by DNSTT/VayDNS/MasterDNS/NoizDNS)
     let req_txt = make_query_type("cloudflare.com", 16);
-    let txt_ok = tokio::time::timeout(Duration::from_millis(1100), query_udp(endpoint, &req_txt))
+    let txt_ok = tokio::time::timeout(Duration::from_millis(900), query_udp(endpoint, &req_txt))
         .await
         .ok()
         .flatten()
@@ -374,8 +386,15 @@ pub async fn scan_tunnel_resolvers(custom_raw: String) -> Vec<ResolverScanResult
             }
         }
     }
+    for line in BULK_DNS_RESOLVERS.lines() {
+        if let Some((sa, ep)) = parse_endpoint(line) {
+            if seen.insert(ep.clone()) {
+                targets.push((sa, ep, "DNS Resolver".into()));
+            }
+        }
+    }
 
-    let sem = Arc::new(tokio::sync::Semaphore::new(16));
+    let sem = Arc::new(tokio::sync::Semaphore::new(128));
     let mut handles = Vec::with_capacity(targets.len());
     for (sa, ep, label) in targets {
         let sem = sem.clone();

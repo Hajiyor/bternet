@@ -49,6 +49,19 @@ pub enum VpnSubTab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubUpdateMode {
+    DirectThenProxy,
+    DirectOnly,
+    ProxyOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubUpdateMenuTarget {
+    Single(String),
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     Appearance,
     Window,
@@ -78,7 +91,11 @@ pub enum UpdateState {
     Checking,
     UpToDate,
     Available(UpdateInfo),
-    Downloading(UpdateInfo),
+    Downloading {
+        info: UpdateInfo,
+        downloaded: u64,
+        total: u64,
+    },
     Applying,
     Error(String),
 }
@@ -295,6 +312,7 @@ pub struct App {
     pub core: CoreRuntime,
     pub _tray: Option<tray_icon::TrayIcon>,
     pub main_window_id: Option<window::Id>,
+    pub main_window_visible: bool,
     pub tray_window_id: Option<window::Id>,
     pub tray_page: TrayPage,
     pub tray_search: String,
@@ -344,6 +362,7 @@ pub struct App {
     pub subscriptions: Vec<SubscriptionItem>,
     pub manual_collapsed: bool,
     pub selected_config_id: Option<String>,
+    pub selected_config_ids: HashSet<String>,
     pub paste_input: String,
     pub show_add_menu: bool,
     pub show_add_panel: bool,
@@ -372,6 +391,8 @@ pub struct App {
     pub draft_schedule: String,
     pub draft_qname_len: String,
     pub open_sub_menu_url: Option<String>,
+    pub open_sub_update_menu: Option<SubUpdateMenuTarget>,
+    pub qr_modal: Option<(String, String, crate::qr::QrMatrix)>,
     pub editing_sub_url: Option<String>,
     pub editing_sub_title: String,
     pub editing_sub_draft: String,
@@ -395,6 +416,7 @@ pub struct App {
     pub frag_length: String,
     pub frag_interval: String,
     pub preferred_core: Option<EngineId>,
+    pub zurvan_fallback_to_xray: bool,
     pub core_busy: Option<EngineId>,
     pub core_notice: Option<String>,
     pub core_statuses: HashMap<EngineId, CoreStatus>,
@@ -464,6 +486,7 @@ pub struct App {
 
     // App Auto-Updater
     pub update_state: UpdateState,
+    pub update_modal_open: bool,
 
     pub logo: image::Handle,
 }
@@ -485,6 +508,7 @@ impl App {
             accent,
             tab: Tab::Home,
             main_window_id: None,
+            main_window_visible: false,
             tray_window_id: None,
             tray_page: TrayPage::Main,
             tray_search: String::new(),
@@ -527,6 +551,7 @@ impl App {
             subscriptions: saved_cfgs.subscriptions,
             manual_collapsed: false,
             selected_config_id: saved_cfgs.selected_id,
+            selected_config_ids: HashSet::new(),
             paste_input: String::new(),
             show_add_menu: false,
             show_add_panel: false,
@@ -555,6 +580,8 @@ impl App {
             draft_schedule: "round-robin".into(),
             draft_qname_len: String::new(),
             open_sub_menu_url: None,
+            open_sub_update_menu: None,
+            qr_modal: None,
             editing_sub_url: None,
             editing_sub_title: String::new(),
             editing_sub_draft: String::new(),
@@ -577,6 +604,7 @@ impl App {
             frag_length: saved_settings.frag_length,
             frag_interval: saved_settings.frag_interval,
             preferred_core: saved_settings.preferred_core,
+            zurvan_fallback_to_xray: false,
             core_busy: None,
             core_notice: None,
             core_statuses: HashMap::new(),
@@ -642,6 +670,7 @@ impl App {
             logs: initial_logs,
 
             update_state: UpdateState::Idle,
+            update_modal_open: false,
 
             logo: image::Handle::from_bytes(LOGO_BYTES),
         }
@@ -773,16 +802,30 @@ pub enum Message {
     ToggleAddMenu,
     CloseAddMenu,
     ToggleSubMenu(Option<String>),
+    OpenSubUpdateMenu(Option<SubUpdateMenuTarget>),
+    CopySubLink(String),
+    ShowSubQr(String, String),
+    CloseSubQr,
     ImportFromClipboard,
     ImportFromFile,
     FileImportPicked(Option<String>),
     OpenSubPaste,
     ToggleProtocolPicker,
+    CloseProtocolPicker,
     ToggleManualGroup,
     ToggleSubGroup(String),
     RefreshSubscription(String),
+    RefreshSubscriptionMode(String, SubUpdateMode),
     RefreshAllSubscriptions,
+    RefreshAllSubscriptionsMode(SubUpdateMode),
     RemoveSubscription(String),
+    ShortcutCopyConfigs,
+    ShortcutPasteConfigs,
+    ShortcutPingConfigs,
+    ShortcutSelectAllConfigs,
+    ShortcutDeleteSelectedConfigs,
+    ClearMultiSelect,
+    CloseActivePopup,
     RemoveManualConfigs,
     StartEditSubUrl(String),
     EditSubTitleChanged(String),
@@ -909,7 +952,10 @@ pub enum Message {
     OpenUrlString(String),
     CheckForUpdates,
     UpdateChecked(Result<UpdateCheckOutcome, String>),
+    OpenUpdateModal,
+    CloseUpdateModal,
     DownloadAndInstallUpdate,
+    UpdateDownloadProgress(u64, u64),
     UpdateDownloaded(Result<(std::path::PathBuf, UpdateAsset), String>),
     RequestResetSettings,
     CancelResetSettings,

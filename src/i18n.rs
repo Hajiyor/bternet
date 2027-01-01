@@ -511,8 +511,8 @@ const FA: Strings = Strings {
     sub_refresh_btn: "بروزرسانی",
     sub_off: "خاموش",
 
-    about_tagline: "کلاینت چندهسته‌ای متن‌باز و کاملاً بومی Rust برای ویندوز",
-    about_license: "لایسنس MIT · بدون WebView2 · سبک و سریع",
+    about_tagline: "کلاینت VPN چندهسته‌ای متن‌باز و امن برای ویندوز",
+    about_license: "لایسنس GPL-3.0 · متن‌باز، سبک و سریع",
     about_report_issue: "گزارش مشکل",
     about_telegram: "پشتیبانی تلگرام",
     about_update_title: "بروزرسانی برنامه",
@@ -693,8 +693,8 @@ const EN: Strings = Strings {
     sub_refresh_btn: "Refresh",
     sub_off: "Off",
 
-    about_tagline: "Open-source native multi-core Rust VPN client for Windows",
-    about_license: "MIT License · No WebView2 · Fast & Lightweight",
+    about_tagline: "Open-source multi-core VPN client for Windows",
+    about_license: "GPL-3.0 License · Fast & Lightweight",
     about_report_issue: "Report Issue",
     about_telegram: "Telegram Support",
     about_update_title: "App Updates",
@@ -875,8 +875,8 @@ const RU: Strings = Strings {
     sub_refresh_btn: "Обновить",
     sub_off: "Выкл",
 
-    about_tagline: "Нативный многоядерный VPN-клиент на Rust для Windows",
-    about_license: "Лицензия MIT · Без WebView2 · Быстрый и лёгкий",
+    about_tagline: "Открытый многоядерный VPN-клиент для Windows",
+    about_license: "Лицензия GPL-3.0 · Быстрый и лёгкий",
     about_report_issue: "Сообщить об ошибке",
     about_telegram: "Поддержка Telegram",
     about_update_title: "Обновления приложения",
@@ -1057,8 +1057,8 @@ const ZH: Strings = Strings {
     sub_refresh_btn: "立即更新",
     sub_off: "已关闭",
 
-    about_tagline: "基于 Rust 原生开发的 Windows 多内核开源代理客户端",
-    about_license: "MIT 开源协议 · 无需 WebView2 · 轻快流畅",
+    about_tagline: "开源 Windows 多内核代理客户端",
+    about_license: "GPL-3.0 开源协议 · 轻快流畅",
     about_report_issue: "反馈问题",
     about_telegram: "Telegram 支持",
     about_update_title: "应用更新",

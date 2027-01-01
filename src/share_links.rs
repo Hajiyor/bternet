@@ -38,6 +38,8 @@ pub struct StoredConfig {
     pub ping_ms: Option<i32>,
     #[serde(default)]
     pub sub_url: Option<String>,
+    #[serde(default)]
+    pub raw_uri: Option<String>,
 }
 
 fn canonical_extra_key(key: &str) -> &str {
@@ -73,6 +75,132 @@ impl StoredConfig {
             detected
         } else {
             self.cc.clone()
+        }
+    }
+
+    /// Reconstructs a standard share link (or returns the preserved raw URI) for clipboard copy.
+    pub fn to_share_link(&self) -> String {
+        if let Some(raw) = &self.raw_uri {
+            let t = raw.trim();
+            if !t.is_empty() {
+                return t.to_owned();
+            }
+        }
+        if let Some(raw_json) = self.extra.get("rawJson") {
+            return raw_json.clone();
+        }
+        if let Some(raw_conf) = self.extra.get("rawConf") {
+            return raw_conf.clone();
+        }
+        if let Some(raw_ovpn) = self.extra.get("rawOvpn") {
+            return raw_ovpn.clone();
+        }
+        let host = if self.addr.contains(':') && !self.addr.starts_with('[') {
+            format!("[{}]", self.addr)
+        } else {
+            self.addr.clone()
+        };
+        let frag = pct_encode(&self.name);
+        match self.protocol {
+            Protocol::VMess => {
+                let obj = json!({
+                    "v": "2",
+                    "ps": self.name,
+                    "add": self.addr,
+                    "port": self.port,
+                    "id": self.pass,
+                    "aid": self.extra.get("vmessAlterId").cloned().unwrap_or_else(|| "0".into()),
+                    "scy": self.extra.get("vmessSecurity").cloned().unwrap_or_else(|| "auto".into()),
+                    "net": if self.network == "raw" { "tcp" } else { &self.network },
+                    "type": "none",
+                    "host": self.extra.get("host").cloned().unwrap_or_else(|| self.sni.clone()),
+                    "path": self.path,
+                    "tls": if self.tls == "none" { "" } else { &self.tls },
+                    "sni": self.sni,
+                });
+                let encoded = base64::engine::general_purpose::STANDARD.encode(obj.to_string());
+                format!("vmess://{encoded}")
+            }
+            Protocol::Shadowsocks => {
+                let method = self
+                    .extra
+                    .get("method")
+                    .map(String::as_str)
+                    .unwrap_or("aes-256-gcm");
+                let creds = base64::engine::general_purpose::STANDARD
+                    .encode(format!("{method}:{}", self.pass));
+                format!("ss://{creds}@{host}:{}#{frag}", self.port)
+            }
+            _ => {
+                let scheme = match self.protocol {
+                    Protocol::Vless => "vless",
+                    Protocol::Trojan => "trojan",
+                    Protocol::Hysteria2 => "hysteria2",
+                    Protocol::Hysteria => "hysteria",
+                    Protocol::AnyTls => "anytls",
+                    Protocol::Tuic => "tuic",
+                    Protocol::SocksHttp => "socks5",
+                    Protocol::Ssh => "ssh",
+                    Protocol::WireGuard => "wireguard",
+                    Protocol::Dnstt => "dnstt",
+                    Protocol::DnsttSsh => "dnstt+ssh",
+                    Protocol::Slipstream => "slipstream",
+                    Protocol::MasterDns => "masterdns",
+                    Protocol::VayDns => "vaydns",
+                    Protocol::Mhrv => "mhrv",
+                    _ => "vless",
+                };
+                let mut params: Vec<(String, String)> = Vec::new();
+                if !self.network.is_empty() {
+                    let net = if self.network == "raw" { "tcp" } else { &self.network };
+                    params.push(("type".into(), net.into()));
+                }
+                if !self.tls.is_empty() && self.tls != "none" {
+                    params.push(("security".into(), self.tls.clone()));
+                }
+                if !self.sni.is_empty() {
+                    params.push(("sni".into(), self.sni.clone()));
+                }
+                if !self.path.is_empty() && self.path != "/" {
+                    params.push(("path".into(), self.path.clone()));
+                }
+                if !self.flow.is_empty() && self.flow != "none" {
+                    params.push(("flow".into(), self.flow.clone()));
+                }
+                if self.allow_insecure {
+                    params.push(("allowInsecure".into(), "1".into()));
+                }
+                for (k, v) in &self.extra {
+                    let key = match k.as_str() {
+                        "publicKey" => "pbk",
+                        "shortId" => "sid",
+                        "fingerprint" => "fp",
+                        "spiderX" => "spx",
+                        "xhttpMode" => "mode",
+                        "obfsPassword" => "obfs-password",
+                        "certSha256" => "pinSHA256",
+                        other => other,
+                    };
+                    if !v.is_empty() {
+                        params.push((key.into(), v.clone()));
+                    }
+                }
+                let query = if params.is_empty() {
+                    String::new()
+                } else {
+                    let q: Vec<String> = params
+                        .into_iter()
+                        .map(|(k, v)| format!("{}={}", pct_encode(&k), pct_encode(&v)))
+                        .collect();
+                    format!("?{}", q.join("&"))
+                };
+                let user = if self.pass.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}@", pct_encode(&self.pass))
+                };
+                format!("{scheme}://{user}{host}:{}{query}#{frag}", self.port)
+            }
         }
     }
 
@@ -169,28 +297,54 @@ impl StoredConfig {
                     *last_eng = pref;
                 }
             }
-        } else if self.allow_insecure
-            && self.tls.eq_ignore_ascii_case("tls")
-            && !params.contains_key("certSha256")
-            && engines.last() == Some(&EngineId::Xray)
-        {
-            // Xray 26+ removed `allowInsecure` without a SHA-256 cert pin.
-            // Automatically route insecure TLS links to sing-box or Zurvan when available.
-            if matches!(
+        } else {
+            // Default / Auto mode: prefer Zurvan core whenever it supports the protocol
+            // and is installed (unless TLS Fragment is explicitly enabled, which requires Xray).
+            // Runtime stability fallback to Xray is handled in `start_selected_connection` / `CoreExited`.
+            let zurvan_supported = matches!(
                 self.protocol,
-                Protocol::Vless | Protocol::Trojan | Protocol::Shadowsocks
-            ) && is_core_available(EngineId::SingBox)
-            {
-                if let Some(last_eng) = engines.last_mut() {
-                    *last_eng = EngineId::SingBox;
-                }
-            } else if matches!(
-                self.protocol,
-                Protocol::Vless | Protocol::VMess | Protocol::Trojan | Protocol::Shadowsocks
-            ) && is_core_available(EngineId::Zurvan)
-            {
+                Protocol::Vless
+                    | Protocol::VMess
+                    | Protocol::Trojan
+                    | Protocol::Shadowsocks
+                    | Protocol::Hysteria2
+                    | Protocol::Tuic
+            );
+            let needs_xray_fragment = tls_fragment.is_some()
+                && matches!(
+                    self.protocol,
+                    Protocol::Vless | Protocol::VMess | Protocol::Trojan | Protocol::Shadowsocks
+                )
+                && (self.tls.eq_ignore_ascii_case("tls")
+                    || self.tls.eq_ignore_ascii_case("reality"));
+
+            if zurvan_supported && !needs_xray_fragment && is_core_available(EngineId::Zurvan) {
                 if let Some(last_eng) = engines.last_mut() {
                     *last_eng = EngineId::Zurvan;
+                }
+            } else if self.allow_insecure
+                && self.tls.eq_ignore_ascii_case("tls")
+                && !params.contains_key("certSha256")
+                && engines.last() == Some(&EngineId::Xray)
+            {
+                // Xray 26+ removed `allowInsecure` without a SHA-256 cert pin.
+                // Automatically route insecure TLS links to sing-box or Zurvan when available.
+                if matches!(
+                    self.protocol,
+                    Protocol::Vless | Protocol::Trojan | Protocol::Shadowsocks
+                ) && is_core_available(EngineId::SingBox)
+                {
+                    if let Some(last_eng) = engines.last_mut() {
+                        *last_eng = EngineId::SingBox;
+                    }
+                } else if matches!(
+                    self.protocol,
+                    Protocol::Vless | Protocol::VMess | Protocol::Trojan | Protocol::Shadowsocks
+                ) && is_core_available(EngineId::Zurvan)
+                {
+                    if let Some(last_eng) = engines.last_mut() {
+                        *last_eng = EngineId::Zurvan;
+                    }
                 }
             }
         }
@@ -330,6 +484,7 @@ pub fn parse_many(body: &str, sub_url: Option<&str>) -> Vec<StoredConfig> {
             extra,
             ping_ms: None,
             sub_url: sub_url.map(str::to_owned),
+            raw_uri: None,
         }];
     }
     // Raw WireGuard .conf
@@ -362,6 +517,7 @@ pub fn parse_many(body: &str, sub_url: Option<&str>) -> Vec<StoredConfig> {
             extra,
             ping_ms: None,
             sub_url: sub_url.map(str::to_owned),
+            raw_uri: None,
         }];
     }
     // Raw OpenVPN .ovpn
@@ -397,6 +553,7 @@ pub fn parse_many(body: &str, sub_url: Option<&str>) -> Vec<StoredConfig> {
             extra,
             ping_ms: None,
             sub_url: sub_url.map(str::to_owned),
+            raw_uri: None,
         }];
     }
 
@@ -422,7 +579,7 @@ pub fn parse_many(body: &str, sub_url: Option<&str>) -> Vec<StoredConfig> {
 }
 
 fn parse_one(line: &str, sub_url: Option<&str>) -> Option<StoredConfig> {
-    if line.starts_with("vless://") {
+    let mut parsed = if line.starts_with("vless://") {
         parse_url_like(line, Protocol::Vless, "VLESS", sub_url)
     } else if line.starts_with("trojan://") {
         parse_url_like(line, Protocol::Trojan, "Trojan", sub_url)
@@ -460,7 +617,9 @@ fn parse_one(line: &str, sub_url: Option<&str>) -> Option<StoredConfig> {
         parse_url_like(line, Protocol::Mhrv, "MasterHttpRelayVPN", sub_url)
     } else {
         None
-    }
+    }?;
+    parsed.raw_uri = Some(line.to_owned());
+    Some(parsed)
 }
 
 fn parse_zurvan_dnst(line: &str, sub_url: Option<&str>) -> Option<StoredConfig> {
@@ -596,6 +755,7 @@ fn parse_zurvan_dnst(line: &str, sub_url: Option<&str>) -> Option<StoredConfig> 
         extra,
         ping_ms: None,
         sub_url: sub_url.map(str::to_owned),
+        raw_uri: None,
     })
 }
 
@@ -692,6 +852,7 @@ fn parse_dnstt(
                         extra,
                         ping_ms: None,
                         sub_url: sub_url.map(str::to_owned),
+                        raw_uri: None,
                     });
                 }
             }
@@ -803,6 +964,7 @@ fn parse_dnstt(
         extra,
         ping_ms: None,
         sub_url: sub_url.map(str::to_owned),
+        raw_uri: None,
     })
 }
 
@@ -895,6 +1057,7 @@ fn parse_url_like(
         extra,
         ping_ms: None,
         sub_url: sub_url.map(str::to_owned),
+        raw_uri: None,
     })
 }
 
@@ -967,6 +1130,7 @@ fn parse_vmess(line: &str, sub_url: Option<&str>) -> Option<StoredConfig> {
         extra,
         ping_ms: None,
         sub_url: sub_url.map(str::to_owned),
+        raw_uri: None,
     })
 }
 
@@ -1021,6 +1185,7 @@ fn parse_ss(line: &str, sub_url: Option<&str>) -> Option<StoredConfig> {
         extra,
         ping_ms: None,
         sub_url: sub_url.map(str::to_owned),
+        raw_uri: None,
     })
 }
 
@@ -1038,6 +1203,19 @@ fn decode_b64_text(input: &str) -> Option<String> {
         .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(input.trim()))
         .ok()?;
     String::from_utf8(bytes).ok()
+}
+
+fn pct_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
 }
 
 fn pct_decode(input: &str) -> String {
@@ -1226,12 +1404,23 @@ mod tests {
     }
 
     #[test]
-    fn insecure_tls_vless_auto_routes_to_singbox() {
+    fn insecure_tls_vless_auto_routes_to_zurvan_by_default_and_singbox_when_zurvan_missing() {
         let link = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&security=tls&allowInsecure=1&sni=example.com#InsecureWS";
         let items = parse_many(link, None);
         assert_eq!(items.len(), 1);
-        let chain = items[0].to_chain(10808, None, true, "warning", None, None, None, |_| true);
-        assert_eq!(chain.links[0].engine, EngineId::SingBox);
+        let chain_default = items[0].to_chain(10808, None, true, "warning", None, None, None, |_| true);
+        assert_eq!(chain_default.links[0].engine, EngineId::Zurvan);
+        let chain_no_zurvan = items[0].to_chain(
+            10808,
+            None,
+            true,
+            "warning",
+            None,
+            None,
+            None,
+            |id| id != EngineId::Zurvan,
+        );
+        assert_eq!(chain_no_zurvan.links[0].engine, EngineId::SingBox);
     }
 
     #[test]

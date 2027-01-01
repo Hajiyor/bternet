@@ -123,6 +123,13 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             "subscription sub auto update hours اشتراک بروزرسانی",
         ),
         (
+            SettingsSection::Extension,
+            tr.sec_extension,
+            tr.sec_extension_desc,
+            icons::BROWSER_EXT,
+            "extension browser chrome edge brave firefox proxy switcher افزونه مرورگر کروم فایرفاکس",
+        ),
+        (
             SettingsSection::About,
             tr.sec_about,
             tr.sec_about_desc,
@@ -351,6 +358,15 @@ fn section_summary(app: &App, sec: SettingsSection) -> String {
                 format!("{}h", app.sub_hours)
             } else {
                 tr.sub_off.into()
+            }
+        }
+        SettingsSection::Extension => {
+            if app.detected_browsers.is_empty() {
+                "GitHub".into()
+            } else if i18n::is_rtl(app.lang) {
+                format!("{} مرورگر", app.detected_browsers.len())
+            } else {
+                format!("{} browsers", app.detected_browsers.len())
             }
         }
         SettingsSection::About => match &app.update_state {
@@ -1035,6 +1051,150 @@ fn view_section_body<'a>(
         ]
         .spacing(s(7.0))
         .into(),
+        SettingsSection::Extension => {
+            let align_x = if rtl { Alignment::End } else { Alignment::Start };
+            let text_align = if rtl {
+                Horizontal::Right
+            } else {
+                Horizontal::Left
+            };
+            let mut ext_col = column![
+                container(
+                    txt_for(lang, tr.ext_desc, 10.0, Weight::Normal, p.muted)
+                        .width(Length::Fill)
+                        .align_x(text_align)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([0.0, s(4.0)])),
+                container(
+                    txt_for(lang, tr.ext_step_hint, 9.5, Weight::Normal, p.muted)
+                        .width(Length::Fill)
+                        .align_x(text_align)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([0.0, s(4.0)])),
+            ]
+            .spacing(s(6.0))
+            .align_x(align_x)
+            .width(Length::Fill);
+
+            if app.detected_browsers.is_empty() {
+                ext_col = ext_col.push(
+                    container(txt_for(lang, tr.ext_no_browsers, 10.2, Weight::Normal, p.muted))
+                        .width(Length::Fill)
+                        .padding(s(10.0))
+                        .style(card2_style(p, 9.0)),
+                );
+            } else {
+                let mut list = column![].spacing(s(6.0)).width(Length::Fill);
+                for (idx, br) in app.detected_browsers.iter().enumerate() {
+                    let is_busy = app.ext_installing.as_deref() == Some(br.name);
+                    let any_busy = app.ext_installing.is_some();
+                    let downloaded =
+                        crate::net::extension_installer::is_extension_downloaded(br.is_firefox);
+
+                    let btn_label = if is_busy {
+                        tr.ext_installing
+                    } else {
+                        tr.ext_install_btn
+                    };
+                    let install_btn: Element<'_, Message> = if is_busy {
+                        button(txt_for(lang, btn_label, 10.2, Weight::Bold, p.muted))
+                            .padding(Padding::from([s(5.5), s(11.0)]))
+                            .style(ghost_btn_style(p, 8.0))
+                            .into()
+                    } else {
+                        let mut b =
+                            button(txt_for(lang, btn_label, 10.2, Weight::Bold, p.on_accent))
+                                .padding(Padding::from([s(5.5), s(11.0)]))
+                                .style(primary_btn_style(p, 8.0));
+                        if !any_busy {
+                            b = b.on_press(Message::InstallBrowserExtension(idx));
+                        }
+                        b.into()
+                    };
+
+                    let mut info_col = column![
+                        txt_for(lang, br.name, 11.2, Weight::Bold, p.text),
+                        mono(br.extensions_url, 9.2, p.muted),
+                    ]
+                    .spacing(s(1.5))
+                    .align_x(align_x);
+                    if downloaded {
+                        info_col = info_col.push(txt_for(
+                            lang,
+                            tr.ext_ready_badge,
+                            9.2,
+                            Weight::Semibold,
+                            p.chip_tx,
+                        ));
+                    }
+
+                    let r = if rtl {
+                        row![install_btn, horizontal_space(), info_col]
+                    } else {
+                        row![info_col, horizontal_space(), install_btn]
+                    }
+                    .spacing(s(8.0))
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill);
+
+                    list = list.push(
+                        container(r)
+                            .width(Length::Fill)
+                            .padding(Padding::from([s(8.0), s(10.0)]))
+                            .style(card2_style(p, 9.0)),
+                    );
+                }
+                ext_col = ext_col.push(list);
+            }
+
+            if let Some((is_err, ref msg)) = app.ext_status {
+                ext_col = ext_col.push(
+                    container(txt_for(
+                        lang,
+                        msg.clone(),
+                        9.8,
+                        Weight::Semibold,
+                        if is_err { p.red } else { p.chip_tx },
+                    ))
+                    .width(Length::Fill)
+                    .padding(Padding::from([s(6.0), s(10.0)]))
+                    .style(card2_style(p, 8.0)),
+                );
+            }
+
+            let mut footer = row![
+                button(mono("GitHub · bternet-proxy-extension", 9.8, p.accent))
+                    .padding(Padding::from([s(5.0), s(10.0)]))
+                    .on_press(Message::OpenUrl(
+                        crate::net::extension_installer::EXT_REPO_URL,
+                    ))
+                    .style(ghost_btn_style(p, 8.0)),
+            ]
+            .spacing(s(8.0))
+            .align_y(Alignment::Center);
+
+            if crate::net::extension_installer::is_extension_downloaded(false) {
+                footer = footer.push(
+                    button(txt_for(
+                        lang,
+                        tr.ext_open_folder,
+                        9.8,
+                        Weight::Semibold,
+                        p.text,
+                    ))
+                    .padding(Padding::from([s(5.0), s(10.0)]))
+                    .on_press(Message::OpenExtensionFolder(false))
+                    .style(ghost_btn_style(p, 8.0)),
+                );
+            }
+
+            ext_col = ext_col.push(footer);
+            ext_col.into()
+        }
         SettingsSection::About => {
             let align_x = if rtl { Alignment::End } else { Alignment::Start };
             let reset_btn = button(txt_for(lang, tr.about_reset_btn, 11.0, Weight::Bold, p.red))
@@ -1295,39 +1455,42 @@ fn view_methods_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     };
     let align_x = if rtl { Alignment::End } else { Alignment::Start };
 
+    let active_prof = app.active_sni_profile();
+    let listener_running = app.sni_runtime.as_ref().is_some_and(|r| r.is_running());
     let sni_card = container(
         column![
             toggle_row(
                 lang,
                 p,
-                "SNI Spoof",
-                tr.methods_sni_sub,
+                "SNI Spoof (WinDivert)",
+                "مدیریت پروفایل‌ها و لیسنر در بخش وی‌پی‌ان ← تب SNI Spoof",
                 app.sni_spoof_on,
                 Message::ToggleSniSpoof,
             ),
             row![
-                text_input(
-                    &bidi_for(lang, tr.methods_sni_fake_placeholder),
-                    &app.sni_fake_domain,
-                )
-                .font(ui_font(Weight::Normal))
-                .on_input(Message::SniFakeDomainChanged)
-                .size(s(10.8))
-                .padding(Padding::from([s(7.0), s(9.0)]))
-                .style(input_style(p)),
-                text_input("www.speedtest.net", &app.sni_host)
-                    .font(ui_font(Weight::Normal))
-                    .on_input(Message::SniHostChanged)
-                    .size(s(10.8))
-                    .padding(Padding::from([s(7.0), s(9.0)]))
-                    .style(input_style(p)),
+                button(txt_for(lang, "مدیریت پروفایل‌های SNI Spoof ←", 9.8, Weight::Bold, p.on_accent))
+                    .padding(Padding::from([s(6.0), s(12.0)]))
+                    .on_press(Message::OpenSniSpoofTab)
+                    .style(primary_btn_style(p, 8.0)),
+                horizontal_space(),
+                mono(
+                    format!(
+                        "{} · {} ({})",
+                        active_prof.name,
+                        active_prof.fake_sni,
+                        if listener_running { "فعال" } else { "متوقف" }
+                    ),
+                    9.2,
+                    if listener_running { p.accent } else { p.muted },
+                ),
             ]
-            .spacing(s(6.0)),
+            .spacing(s(8.0))
+            .align_y(Alignment::Center),
         ]
-        .spacing(s(7.0)),
+        .spacing(s(8.0)),
     )
     .width(Length::Fill)
-    .padding(s(9.0))
+    .padding(s(10.0))
     .style(card2_style(p, 10.0));
 
     let frag_card = container(

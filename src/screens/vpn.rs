@@ -40,12 +40,14 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     let dns = app.vpn_tab == VpnSubTab::Dns;
     let scanner = app.vpn_tab == VpnSubTab::Scanner;
+    let sni_spoof = app.vpn_tab == VpnSubTab::SniSpoof;
     let conns = app.vpn_tab == VpnSubTab::Connections;
 
     let seg = container(
         row![
             seg_item(p, "DNS", icons::DNS_LINES, dns, VpnSubTab::Dns),
-            seg_item(p, "اسکنر تانل", icons::PING, scanner, VpnSubTab::Scanner),
+            seg_item(p, "SNI Spoof", icons::SHIELD, sni_spoof, VpnSubTab::SniSpoof),
+            seg_item(p, "اسکنر", icons::PING, scanner, VpnSubTab::Scanner),
             seg_item(
                 p,
                 "کانفیگ‌ها",
@@ -57,11 +59,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         .spacing(s(4.0))
         .width(Length::Fill),
     )
-    .width(if dns || conns {
-        Length::Fixed(s(360.0))
-    } else {
-        Length::Fixed(s(278.0))
-    })
+    .width(Length::Fixed(s(470.0)))
     .padding(s(3.5))
     .style(card2_style(p, 11.0));
 
@@ -77,9 +75,63 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
 
     let body: Element<'a, Message> = if dns {
         view_dns_horizontal(app, p)
+    } else if sni_spoof {
+        view_sni_spoof_tab(app, p)
     } else if scanner {
+        let sni_active = app.scanner_tab == crate::state::ScannerTab::Sni;
+        let sub_tab_btn = |label: &'static str, active: bool, target: crate::state::ScannerTab| {
+            button(
+                container(txt(
+                    label,
+                    10.5,
+                    if active { Weight::Bold } else { Weight::Semibold },
+                    if active { p.accent } else { p.muted },
+                ))
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
+            )
+            .width(Length::Fill)
+            .padding(Padding::from([s(6.5), s(8.0)]))
+            .on_press(Message::SelectScannerTab(target))
+            .style(move |_, status| {
+                let hovered = matches!(status, button::Status::Hovered);
+                button::Style {
+                    background: Some(Background::Color(if active {
+                        p.chip_bg
+                    } else if hovered {
+                        p.panel2
+                    } else {
+                        Color::TRANSPARENT
+                    })),
+                    border: Border {
+                        color: if active { p.chip_bd } else { Color::TRANSPARENT },
+                        width: 1.0,
+                        radius: s(8.0).into(),
+                    },
+                    ..Default::default()
+                }
+            })
+        };
+        let switcher = container(
+            row![
+                sub_tab_btn("اسکنر ریزالور DNS", !sni_active, crate::state::ScannerTab::DnsResolver),
+                sub_tab_btn("اسکنر SNI (کلودفلر)", sni_active, crate::state::ScannerTab::Sni),
+            ]
+            .spacing(s(4.0))
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding(s(3.0))
+        .style(card2_style(p, 10.0));
+
+        let inner: Element<'a, Message> = if sni_active {
+            view_sni_scanner_card(app, p)
+        } else {
+            view_tunnel_resolver_card(app, p)
+        };
+
         scrollable(
-            container(view_tunnel_resolver_card(app, p)).padding(Padding {
+            container(column![switcher, inner].spacing(s(10.0)).width(Length::Fill)).padding(Padding {
                 top: 0.0,
                 right: s(10.0),
                 bottom: s(8.0),
@@ -2561,6 +2613,504 @@ fn view_dns_horizontal<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         .into()
 }
 
+/// Dedicated wide landscape SNI Spoof (WinDivert) tab inside the VPN screen.
+fn view_sni_spoof_tab<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+    let active_prof = app.active_sni_profile();
+    let is_editing_active = app.sni_editing_id == active_prof.id;
+    let listener_running = app.sni_runtime.as_ref().is_some_and(|r| r.is_running());
+
+    let field_lbl = |label: &'static str| {
+        txt(label, 9.6, Weight::Semibold, p.muted)
+            .width(Length::Fill)
+            .align_x(Horizontal::Right)
+    };
+
+    let listener_label = if app.sni_listener_busy {
+        "در حال تغییر…"
+    } else if listener_running {
+        "توقف لیسنر"
+    } else {
+        "شروع لیسنر"
+    };
+    let listener_btn: Element<'a, Message> = if listener_running {
+        button(txt(listener_label, 10.2, Weight::Bold, p.red))
+            .padding(Padding::from([s(7.0), s(14.0)]))
+            .on_press(Message::ToggleSniListener)
+            .style(ghost_btn_style(p, 9.0))
+            .into()
+    } else {
+        button(txt(listener_label, 10.2, Weight::Bold, p.on_accent))
+            .padding(Padding::from([s(7.0), s(14.0)]))
+            .on_press(Message::ToggleSniListener)
+            .style(primary_btn_style(p, 9.0))
+            .into()
+    };
+
+    let auto_apply_btn = button(txt(
+        if app.sni_spoof_on {
+            "ترکیب با کانفیگ‌ها: روشن ✓"
+        } else {
+            "ترکیب با کانفیگ‌ها: خاموش"
+        },
+        9.8,
+        Weight::Bold,
+        if app.sni_spoof_on { p.accent } else { p.muted },
+    ))
+    .width(Length::Fill)
+    .padding(Padding::from([s(7.5), s(10.0)]))
+    .on_press(Message::ToggleSniSpoof)
+    .style(move |_, _| button::Style {
+        background: Some(Background::Color(if app.sni_spoof_on {
+            p.chip_bg
+        } else {
+            p.panel2
+        })),
+        border: Border {
+            color: if app.sni_spoof_on { p.chip_bd } else { p.border2 },
+            width: 1.0,
+            radius: s(9.0).into(),
+        },
+        ..Default::default()
+    });
+
+    // Right sidebar: profile list + "+ افزودن پروفایل" + Listener control
+    let mut prof_list = column![
+        row![
+            button(txt("+ افزودن", 9.8, Weight::Bold, p.on_accent))
+                .padding(Padding::from([s(5.0), s(11.0)]))
+                .on_press(Message::NewSniProfile)
+                .style(primary_btn_style(p, 8.0)),
+            horizontal_space(),
+            txt("پروفایل‌ها", 12.2, Weight::Bold, p.text),
+        ]
+        .align_y(Alignment::Center),
+        divider(p.border2),
+    ]
+    .spacing(s(7.0))
+    .width(Length::Fill);
+
+    for prof in &app.sni_profiles {
+        let selected = prof.id == app.sni_editing_id;
+        let is_act = prof.id == active_prof.id;
+        let title_str = if is_act {
+            format!("★ {}", prof.name)
+        } else {
+            prof.name.clone()
+        };
+        prof_list = prof_list.push(
+            button(
+                column![
+                    txt(
+                        title_str,
+                        10.8,
+                        if selected { Weight::Bold } else { Weight::Semibold },
+                        if selected { p.accent } else { p.text },
+                    )
+                    .width(Length::Fill)
+                    .align_x(Horizontal::Right),
+                    mono(
+                        format!("{}:{} · {}", prof.connect_ip, prof.connect_port, prof.fake_sni),
+                        8.8,
+                        p.muted,
+                    )
+                    .width(Length::Fill)
+                    .align_x(Horizontal::Right),
+                ]
+                .spacing(s(2.0))
+                .width(Length::Fill),
+            )
+            .width(Length::Fill)
+            .padding(Padding::from([s(8.0), s(10.0)]))
+            .on_press(Message::SelectSniProfile(prof.id.clone()))
+            .style(move |_, _| button::Style {
+                background: Some(Background::Color(if selected { p.chip_bg } else { p.panel2 })),
+                border: Border {
+                    color: if selected { p.chip_bd } else { p.border2 },
+                    width: 1.0,
+                    radius: s(9.0).into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
+
+    let right_col = container(
+        column![
+            prof_list,
+            divider(p.border2),
+            auto_apply_btn,
+            row![
+                listener_btn,
+                horizontal_space(),
+                mono(
+                    if listener_running {
+                        format!("فعال :{}", active_prof.listen_port)
+                    } else {
+                        "متوقف".into()
+                    },
+                    9.4,
+                    if listener_running { p.accent } else { p.muted },
+                ),
+            ]
+            .spacing(s(6.0))
+            .align_y(Alignment::Center),
+        ]
+        .spacing(s(9.0))
+        .width(Length::Fill),
+    )
+    .width(Length::Fixed(s(235.0)))
+    .padding(s(12.0))
+    .style(card_style(p, 12.0));
+
+    // Left main editor card (SpoofGUI style)
+    let editor_card = container(
+        column![
+            row![
+                button(txt("اسکنر SNI ←", 10.0, Weight::Bold, p.accent))
+                    .padding(Padding::from([s(5.5), s(11.0)]))
+                    .on_press(Message::OpenSniScannerFromSettings)
+                    .style(ghost_btn_style(p, 8.0)),
+                horizontal_space(),
+                column![
+                    txt("تنظیمات پروفایل SNI Spoof", 13.0, Weight::Bold, p.text),
+                    txt(
+                        "موتور تزریق ClientHello جعلی (WinDivert · patterniha/SNI-Spoofing)",
+                        9.4,
+                        Weight::Normal,
+                        p.muted,
+                    ),
+                ]
+                .align_x(Alignment::End)
+                .spacing(s(1.5)),
+            ]
+            .align_y(Alignment::Center),
+            divider(p.border2),
+            column![
+                field_lbl("نام پروفایل"),
+                text_input("default", &app.sni_draft_name)
+                    .font(ui_font(Weight::Normal))
+                    .on_input(Message::SniDraftNameChanged)
+                    .size(s(11.0))
+                    .padding(Padding::from([s(7.5), s(10.0)]))
+                    .style(input_style(p)),
+            ]
+            .spacing(s(4.0)),
+            row![
+                column![
+                    field_lbl("Listen Port"),
+                    text_input("40443", &app.sni_draft_listen_port)
+                        .font(ui_font(Weight::Normal))
+                        .on_input(Message::SniDraftListenPortChanged)
+                        .size(s(11.0))
+                        .padding(Padding::from([s(7.5), s(10.0)]))
+                        .style(input_style(p)),
+                ]
+                .spacing(s(4.0))
+                .width(Length::FillPortion(2)),
+                column![
+                    field_lbl("Listen Host"),
+                    text_input("127.0.0.1", &app.sni_draft_listen_host)
+                        .font(ui_font(Weight::Normal))
+                        .on_input(Message::SniDraftListenHostChanged)
+                        .size(s(11.0))
+                        .padding(Padding::from([s(7.5), s(10.0)]))
+                        .style(input_style(p)),
+                ]
+                .spacing(s(4.0))
+                .width(Length::FillPortion(3)),
+            ]
+            .spacing(s(8.0)),
+            row![
+                column![
+                    field_lbl("Connect Port"),
+                    text_input("443", &app.sni_draft_connect_port)
+                        .font(ui_font(Weight::Normal))
+                        .on_input(Message::SniDraftConnectPortChanged)
+                        .size(s(11.0))
+                        .padding(Padding::from([s(7.5), s(10.0)]))
+                        .style(input_style(p)),
+                ]
+                .spacing(s(4.0))
+                .width(Length::FillPortion(2)),
+                column![
+                    field_lbl("Connect IP (آی‌پی تمیز کلودفلر)"),
+                    text_input("162.159.135.42", &app.sni_draft_connect_ip)
+                        .font(ui_font(Weight::Normal))
+                        .on_input(Message::SniDraftConnectIpChanged)
+                        .size(s(11.0))
+                        .padding(Padding::from([s(7.5), s(10.0)]))
+                        .style(input_style(p)),
+                ]
+                .spacing(s(4.0))
+                .width(Length::FillPortion(3)),
+            ]
+            .spacing(s(8.0)),
+            column![
+                field_lbl("Fake SNI (دامنه‌ای که DPI می‌بیند)"),
+                text_input("www.hcaptcha.com", &app.sni_draft_fake_sni)
+                    .font(ui_font(Weight::Normal))
+                    .on_input(Message::SniDraftFakeSniChanged)
+                    .size(s(11.0))
+                    .padding(Padding::from([s(7.5), s(10.0)]))
+                    .style(input_style(p)),
+            ]
+            .spacing(s(4.0)),
+            divider(p.border2),
+            row![
+                button(txt("حذف پروفایل", 10.0, Weight::Semibold, p.red))
+                    .padding(Padding::from([s(6.5), s(12.0)]))
+                    .on_press(Message::DeleteSniProfile)
+                    .style(ghost_btn_style(p, 8.0)),
+                horizontal_space(),
+                button(txt(
+                    if is_editing_active {
+                        "پروفایل فعال ✓"
+                    } else {
+                        "تنظیم به‌عنوان فعال"
+                    },
+                    10.0,
+                    Weight::Semibold,
+                    if is_editing_active { p.accent } else { p.text },
+                ))
+                .padding(Padding::from([s(6.5), s(12.0)]))
+                .on_press(Message::SetActiveSniProfile)
+                .style(ghost_btn_style(p, 8.0)),
+                button(txt("ذخیره پروفایل", 10.2, Weight::Bold, p.on_accent))
+                    .padding(Padding::from([s(6.5), s(14.0)]))
+                    .on_press(Message::SaveSniProfile)
+                    .style(primary_btn_style(p, 8.0)),
+            ]
+            .spacing(s(8.0))
+            .align_y(Alignment::Center),
+        ]
+        .spacing(s(10.0))
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding(s(14.0))
+    .style(card_style(p, 12.0));
+
+    scrollable(
+        row![editor_card, right_col]
+            .spacing(s(10.0))
+            .width(Length::Fill)
+            .align_y(Alignment::Start),
+    )
+    .direction(vscroll_dir())
+    .style(scroll_style(p))
+    .height(Length::Fill)
+    .into()
+}
+
+/// Real Cloudflare / Fake SNI Scanner card for SNI-Spoofing profiles.
+fn view_sni_scanner_card<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+    let cf_count = crate::net::sni_scanner::BUILTIN_CF_DOMAINS.len();
+    let active_prof = app.active_sni_profile();
+
+    let scan_btn = button(
+        row![
+            txt(
+                if app.sni_scanning {
+                    "در حال اسکن…"
+                } else {
+                    "شروع اسکن SNI"
+                },
+                10.5,
+                Weight::Bold,
+                p.on_accent,
+            ),
+            icons::icon(icons::PING, 13.5, p.on_accent),
+        ]
+        .spacing(s(5.0))
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([s(6.5), s(12.0)]))
+    .on_press(Message::StartSniScan)
+    .style(primary_btn_style(p, 9.0));
+
+    let clear_btn = button(txt("پاک‌سازی", 10.0, Weight::Semibold, p.muted))
+        .padding(Padding::from([s(6.5), s(10.0)]))
+        .on_press(Message::ClearSniScan)
+        .style(ghost_btn_style(p, 9.0));
+
+    let header = row![
+        scan_btn,
+        clear_btn,
+        horizontal_space(),
+        column![
+            txt("اسکنر Fake SNI کلودفلر", 12.8, Weight::Bold, p.text),
+            txt(
+                format!("پروفایل فعال: {} ({})", active_prof.name, active_prof.fake_sni),
+                9.4,
+                Weight::Normal,
+                p.muted,
+            ),
+        ]
+        .align_x(Alignment::End)
+        .spacing(s(1.5)),
+    ]
+    .spacing(s(6.0))
+    .align_y(Alignment::Center);
+
+    let input = text_input(
+        &fa("دامنه‌های دلخواه (جداشده با ویرگول یا خط جدید، مثلاً www.hcaptcha.com, discord.com)…"),
+        &app.sni_scan_input,
+    )
+    .font(ui_font(Weight::Normal))
+    .on_input(Message::SniScanInputChanged)
+    .on_submit(Message::StartSniScan)
+    .size(s(10.5))
+    .padding(Padding::from([s(7.5), s(10.0)]))
+    .style(input_style(p));
+
+    let chip_toggle = |label: String, on: bool, msg: Message| {
+        button(txt(
+            label,
+            9.6,
+            if on { Weight::Bold } else { Weight::Semibold },
+            if on { p.accent } else { p.muted },
+        ))
+        .padding(Padding::from([s(5.0), s(10.0)]))
+        .on_press(msg)
+        .style(move |_, _| button::Style {
+            background: Some(Background::Color(if on { p.chip_bg } else { p.panel2 })),
+            border: Border {
+                color: if on { p.chip_bd } else { p.border2 },
+                width: 1.0,
+                radius: s(8.0).into(),
+            },
+            ..Default::default()
+        })
+    };
+
+    let options_row = row![
+        chip_toggle(
+            format!("لیست کلودفلر ({cf_count} دامنه)"),
+            app.sni_scan_builtin_cf,
+            Message::ToggleSniScanBuiltinCf,
+        ),
+        chip_toggle(
+            "تست HTTP (پورت 80)".into(),
+            app.sni_scan_verify_http,
+            Message::ToggleSniScanVerifyHttp,
+        ),
+        horizontal_space(),
+        button(txt("انتخاب بهترین ← پروفایل فعال", 9.6, Weight::Bold, p.accent))
+            .padding(Padding::from([s(5.0), s(10.0)]))
+            .on_press(Message::AutoPickBestSniTarget)
+            .style(ghost_btn_style(p, 8.0)),
+    ]
+    .spacing(s(6.0))
+    .align_y(Alignment::Center);
+
+    let mut card_col = column![
+        container(column![header, input, options_row].spacing(s(9.0)))
+            .padding(Padding::from([s(12.0), s(13.0)])),
+    ]
+    .width(Length::Fill);
+
+    if !app.sni_scan_results.is_empty() {
+        let total = app.sni_scan_results.len();
+        let cf_ok = app
+            .sni_scan_results
+            .iter()
+            .filter(|r| r.ok && r.is_cloudflare)
+            .count();
+        card_col = card_col.push(divider(p.border2)).push(
+            container(
+                row![
+                    txt(format!("نمایش 40 نتیجه برتر از {total}"), 9.4, Weight::Normal, p.muted),
+                    horizontal_space(),
+                    txt(format!("{cf_ok} هدف کلودفلر سالم"), 10.2, Weight::Bold, p.accent),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([s(6.0), s(12.0)])),
+        );
+        card_col = card_col.push(divider(p.border2));
+
+        for (idx, res) in app.sni_scan_results.iter().take(40).enumerate() {
+            if idx > 0 {
+                card_col = card_col.push(divider(crate::theme::with_alpha(p.border2, 0.55)));
+            }
+            let ms_el: Element<'a, Message> = if let Some(ms) = res.ms {
+                let col = if ms <= 150 {
+                    p.accent
+                } else if ms <= 350 {
+                    p.orange
+                } else {
+                    p.red
+                };
+                mono(format!("{ms}ms"), 9.4, col).into()
+            } else {
+                txt("ناموفق", 9.0, Weight::Bold, p.red).into()
+            };
+
+            let mut badges = row![ms_el].spacing(s(5.0)).align_y(Alignment::Center);
+            if res.is_cloudflare {
+                badges = badges.push(
+                    container(mono("CF", 8.5, p.accent))
+                        .padding(Padding::from([s(1.5), s(5.0)]))
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(p.chip_bg)),
+                            border: Border {
+                                color: p.chip_bd,
+                                width: 1.0,
+                                radius: s(5.0).into(),
+                            },
+                            ..Default::default()
+                        }),
+                );
+            }
+            if let Some(code) = res.http_status {
+                badges = badges.push(mono(format!("HTTP {code}"), 8.5, p.muted));
+            }
+
+            let apply_btn = button(txt("اعمال", 9.4, Weight::Bold, p.on_accent))
+                .padding(Padding::from([s(3.5), s(9.0)]))
+                .on_press(Message::ApplySniScanTarget(
+                    res.hostname.clone(),
+                    res.ip.clone(),
+                ))
+                .style(primary_btn_style(p, 7.0));
+
+            let r = row![
+                apply_btn,
+                badges,
+                horizontal_space(),
+                column![
+                    mono(res.hostname.clone(), 10.2, p.text),
+                    mono(
+                        if res.ip.is_empty() {
+                            "—".into()
+                        } else {
+                            res.ip.clone()
+                        },
+                        8.8,
+                        p.muted
+                    ),
+                ]
+                .align_x(Alignment::End)
+                .spacing(s(1.0)),
+            ]
+            .spacing(s(8.0))
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
+
+            card_col = card_col.push(
+                container(r)
+                    .width(Length::Fill)
+                    .padding(Padding::from([s(7.0), s(12.0)])),
+            );
+        }
+    }
+
+    container(card_col)
+        .width(Length::Fill)
+        .style(card_style(p, 12.0))
+        .into()
+}
+
 /// Clean, flat, zero-box-in-box DNS Tunnel Resolver Scanner & Blackout Survival card.
 fn view_tunnel_resolver_card<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     let active_count = app.dns_tunnel_resolvers.len();
@@ -2633,8 +3183,8 @@ fn view_tunnel_resolver_card<'a>(app: &'a App, p: Palette) -> Element<'a, Messag
     .spacing(s(8.0))
     .align_y(Alignment::Center);
 
-    let preset_btn = |label: &'static str, preset: DnsTunnelPreset| {
-        let active = app.dns_tunnel_preset == preset;
+    let src_btn = |label: &'static str, src: crate::net::dns_probe::ResolverScanSource| {
+        let active = app.resolver_scan_source == src;
         button(
             container(txt(
                 label,
@@ -2646,8 +3196,8 @@ fn view_tunnel_resolver_card<'a>(app: &'a App, p: Palette) -> Element<'a, Messag
             .align_x(Horizontal::Center),
         )
         .width(Length::Fill)
-        .padding(Padding::from([s(6.0), s(6.0)]))
-        .on_press(Message::ApplyTunnelPreset(preset))
+        .padding(Padding::from([s(6.5), s(6.0)]))
+        .on_press(Message::SetResolverScanSource(src))
         .style(move |_, status| {
             let hovered = matches!(status, button::Status::Hovered);
             button::Style {
@@ -2668,11 +3218,11 @@ fn view_tunnel_resolver_card<'a>(app: &'a App, p: Palette) -> Element<'a, Messag
         })
     };
 
-    let preset_bar = container(
+    let source_bar = container(
         row![
-            preset_btn("بقا در قطعی (۶ تا)", DnsTunnelPreset::Survival),
-            preset_btn("سریع (۳ تا)", DnsTunnelPreset::Speed),
-            preset_btn("پیش‌فرض ساب", DnsTunnelPreset::Default),
+            src_btn("اسکن کامل (7600+)", crate::net::dns_probe::ResolverScanSource::Bulk),
+            src_btn("فقط IPهای دلخواه من", crate::net::dns_probe::ResolverScanSource::CustomOnly),
+            src_btn("لیست منتخب (26 تا)", crate::net::dns_probe::ResolverScanSource::Curated),
         ]
         .spacing(s(4.0))
         .width(Length::Fill),
@@ -2682,21 +3232,106 @@ fn view_tunnel_resolver_card<'a>(app: &'a App, p: Palette) -> Element<'a, Messag
     .style(card2_style(p, 10.0));
 
     let custom_input = text_input(
-        &fa("افزودن IP دلخواه برای اسکن (مثلاً 1.1.1.1, 178.22.122.100)…"),
+        &fa("آی‌پی‌های دلخواه برای اسکن (جداشده با ویرگول یا فاصله، مثلاً 217.218.127.127, 1.1.1.1)…"),
         &app.resolver_custom_input,
     )
     .font(ui_font(Weight::Normal))
     .on_input(Message::ResolverCustomInputChanged)
     .on_submit(Message::ScanTunnelResolvers)
     .size(s(10.5))
-    .padding(Padding::from([s(7.0), s(10.0)]))
+    .padding(Padding::from([s(7.5), s(10.0)]))
     .style(input_style(p));
 
+    let mut action_bar = row![
+        button(txt("بازگشت به پیش‌فرض ساب", 9.6, Weight::Semibold, p.muted))
+            .padding(Padding::from([s(5.0), s(10.0)]))
+            .on_press(Message::ApplyTunnelPreset(DnsTunnelPreset::Default))
+            .style(ghost_btn_style(p, 8.0)),
+        horizontal_space(),
+    ]
+    .spacing(s(6.0))
+    .align_y(Alignment::Center);
+
+    if !app.resolver_results.is_empty() {
+        action_bar = action_bar
+            .push(
+                button(txt("اعمال 6 تای پایدارترین", 9.6, Weight::Bold, p.accent))
+                    .padding(Padding::from([s(5.0), s(10.0)]))
+                    .on_press(Message::ApplyTunnelPreset(DnsTunnelPreset::Survival))
+                    .style(ghost_btn_style(p, 8.0)),
+            )
+            .push(
+                button(txt("اعمال 3 تای سریع‌ترین", 9.6, Weight::Bold, p.on_accent))
+                    .padding(Padding::from([s(5.0), s(10.0)]))
+                    .on_press(Message::ApplyTunnelPreset(DnsTunnelPreset::Speed))
+                    .style(primary_btn_style(p, 8.0)),
+            );
+    }
+
     let mut card_col = column![
-        container(column![header, preset_bar, custom_input].spacing(s(9.0)))
+        container(column![header, source_bar, custom_input, action_bar].spacing(s(9.0)))
             .padding(Padding::from([s(12.0), s(13.0)])),
     ]
     .width(Length::Fill);
+
+    // Always show the curated resolver list before scanning so the user can see & toggle resolvers immediately!
+    if app.resolver_results.is_empty() {
+        card_col = card_col.push(divider(p.border2)).push(
+            container(
+                row![
+                    txt("برای تست پینگ و TXT روی «اسکن ریزالورها» بزنید یا دستی انتخاب کنید", 9.4, Weight::Normal, p.muted),
+                    horizontal_space(),
+                    txt("لیست ریزالورهای منتخب (26)", 10.2, Weight::Bold, p.text),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([s(7.0), s(12.0)])),
+        );
+        card_col = card_col.push(divider(p.border2));
+        for (idx, &(ip, label)) in crate::net::dns_probe::TUNNEL_RESOLVER_CANDIDATES.iter().enumerate() {
+            if idx > 0 {
+                card_col = card_col.push(divider(crate::theme::with_alpha(p.border2, 0.5)));
+            }
+            let ep = format!("{ip}:53");
+            let selected = app.dns_tunnel_resolvers.contains(&ep);
+            let pick_btn = button(txt(
+                if selected { "انتخاب شده ✓" } else { "انتخاب" },
+                9.2,
+                Weight::Bold,
+                if selected { p.on_accent } else { p.muted },
+            ))
+            .padding(Padding::from([s(3.5), s(9.0)]))
+            .on_press(Message::ToggleTunnelResolver(ep.clone()))
+            .style(move |_, _| button::Style {
+                background: Some(Background::Color(if selected { p.accent } else { p.panel2 })),
+                border: Border {
+                    color: if selected { p.accent } else { p.border2 },
+                    width: 1.0,
+                    radius: s(7.0).into(),
+                },
+                ..Default::default()
+            });
+            card_col = card_col.push(
+                container(
+                    row![
+                        pick_btn,
+                        horizontal_space(),
+                        column![
+                            txt(label, 10.2, Weight::Semibold, p.text),
+                            mono(ep, 8.8, p.muted),
+                        ]
+                        .align_x(Alignment::End)
+                        .spacing(s(1.0)),
+                    ]
+                    .spacing(s(8.0))
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([s(6.5), s(12.0)])),
+            );
+        }
+    }
 
     if !app.resolver_results.is_empty() {
         let total_scanned = app.resolver_results.len();

@@ -1,6 +1,7 @@
 //! Real application state backed by `CoreRuntime` & `%APPDATA%\BterNet\` persistence.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 use iced::widget::image;
@@ -12,7 +13,9 @@ use crate::engine::core_packages::CoreStatus;
 use crate::engine::logbus::LogLine;
 use crate::engine::supervisor::ChainEndpoints;
 use crate::engine::{EngineId, Protocol, TrafficStats};
-use crate::net::dns_probe::ResolverScanResult;
+use crate::engine::sni_spoof::{SniSpoofProfile, SniSpoofRuntime};
+use crate::net::dns_probe::{ResolverScanResult, ResolverScanSource};
+use crate::net::sni_scanner::SniScanResult;
 use crate::net::publicip::PublicIp;
 use crate::net::speedtest::{Phase as SpeedLivePhase, SpeedProgress, SpeedResult};
 use crate::net::updater::{UpdateAsset, UpdateCheckOutcome, UpdateInfo};
@@ -45,6 +48,7 @@ pub enum Tab {
 pub enum VpnSubTab {
     Connections,
     Scanner,
+    SniSpoof,
     Dns,
 }
 
@@ -69,6 +73,7 @@ pub enum SettingsSection {
     Methods,
     Proxy,
     Subscriptions,
+    Extension,
     About,
 }
 
@@ -215,6 +220,13 @@ pub struct SavedConfigsFile {
     pub selected_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScannerTab {
+    #[default]
+    Sni,
+    DnsResolver,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedSettings {
@@ -262,6 +274,17 @@ pub struct SavedSettings {
     pub dns_tunnel_resolvers: Vec<String>,
     #[serde(default)]
     pub welcome_seen: bool,
+    #[serde(default = "default_sni_profiles")]
+    pub sni_profiles: Vec<SniSpoofProfile>,
+    #[serde(default = "default_active_sni_profile")]
+    pub active_sni_profile_id: String,
+}
+
+fn default_sni_profiles() -> Vec<SniSpoofProfile> {
+    vec![SniSpoofProfile::default()]
+}
+fn default_active_sni_profile() -> String {
+    "default".into()
 }
 
 fn default_tun_stack() -> String { "mixed".into() }
@@ -304,6 +327,8 @@ impl Default for SavedSettings {
             dns_tunnel_preset: DnsTunnelPreset::Default,
             dns_tunnel_resolvers: Vec::new(),
             welcome_seen: false,
+            sni_profiles: default_sni_profiles(),
+            active_sni_profile_id: default_active_sni_profile(),
         }
     }
 }
@@ -411,6 +436,24 @@ pub struct App {
     pub sni_spoof_on: bool,
     pub sni_host: String,
     pub sni_fake_domain: String,
+    pub sni_profiles: Vec<SniSpoofProfile>,
+    pub active_sni_profile_id: String,
+    pub sni_editing_id: String,
+    pub sni_draft_name: String,
+    pub sni_draft_listen_host: String,
+    pub sni_draft_listen_port: String,
+    pub sni_draft_connect_ip: String,
+    pub sni_draft_connect_port: String,
+    pub sni_draft_fake_sni: String,
+    pub sni_runtime: Option<Arc<SniSpoofRuntime>>,
+    pub sni_listener_busy: bool,
+    // Scanner sub-tab & SNI Scanner
+    pub scanner_tab: ScannerTab,
+    pub sni_scan_input: String,
+    pub sni_scan_verify_http: bool,
+    pub sni_scan_builtin_cf: bool,
+    pub sni_scanning: bool,
+    pub sni_scan_results: Vec<SniScanResult>,
     pub tls_fragment_on: bool,
     pub frag_packets: String,
     pub frag_length: String,
@@ -437,6 +480,7 @@ pub struct App {
     pub resolver_scanning: bool,
     pub resolver_results: Vec<ResolverScanResult>,
     pub resolver_custom_input: String,
+    pub resolver_scan_source: ResolverScanSource,
     pub dns_notice: Option<String>,
     pub saved_dns: Vec<SavedDnsProfile>,
     pub show_add_dns: bool,
@@ -487,6 +531,11 @@ pub struct App {
     // App Auto-Updater
     pub update_state: UpdateState,
     pub update_modal_open: bool,
+
+    // Companion Browser Extension
+    pub detected_browsers: Vec<crate::net::extension_installer::DetectedBrowser>,
+    pub ext_installing: Option<String>,
+    pub ext_status: Option<(bool, String)>,
 
     pub logo: image::Handle,
 }
@@ -599,6 +648,69 @@ impl App {
             sni_spoof_on: saved_settings.sni_spoof_on,
             sni_host: saved_settings.sni_host,
             sni_fake_domain: saved_settings.sni_fake_domain,
+            sni_profiles: if saved_settings.sni_profiles.is_empty() {
+                default_sni_profiles()
+            } else {
+                saved_settings.sni_profiles.clone()
+            },
+            active_sni_profile_id: saved_settings.active_sni_profile_id.clone(),
+            sni_editing_id: saved_settings
+                .sni_profiles
+                .iter()
+                .find(|p| p.id == saved_settings.active_sni_profile_id)
+                .or_else(|| saved_settings.sni_profiles.first())
+                .map(|p| p.id.clone())
+                .unwrap_or_else(|| "default".into()),
+            sni_draft_name: saved_settings
+                .sni_profiles
+                .iter()
+                .find(|p| p.id == saved_settings.active_sni_profile_id)
+                .or_else(|| saved_settings.sni_profiles.first())
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "default".into()),
+            sni_draft_listen_host: saved_settings
+                .sni_profiles
+                .iter()
+                .find(|p| p.id == saved_settings.active_sni_profile_id)
+                .or_else(|| saved_settings.sni_profiles.first())
+                .map(|p| p.listen_host.clone())
+                .unwrap_or_else(|| "127.0.0.1".into()),
+            sni_draft_listen_port: saved_settings
+                .sni_profiles
+                .iter()
+                .find(|p| p.id == saved_settings.active_sni_profile_id)
+                .or_else(|| saved_settings.sni_profiles.first())
+                .map(|p| p.listen_port.to_string())
+                .unwrap_or_else(|| "40443".into()),
+            sni_draft_connect_ip: saved_settings
+                .sni_profiles
+                .iter()
+                .find(|p| p.id == saved_settings.active_sni_profile_id)
+                .or_else(|| saved_settings.sni_profiles.first())
+                .map(|p| p.connect_ip.clone())
+                .unwrap_or_else(|| "162.159.135.42".into()),
+            sni_draft_connect_port: saved_settings
+                .sni_profiles
+                .iter()
+                .find(|p| p.id == saved_settings.active_sni_profile_id)
+                .or_else(|| saved_settings.sni_profiles.first())
+                .map(|p| p.connect_port.to_string())
+                .unwrap_or_else(|| "443".into()),
+            sni_draft_fake_sni: saved_settings
+                .sni_profiles
+                .iter()
+                .find(|p| p.id == saved_settings.active_sni_profile_id)
+                .or_else(|| saved_settings.sni_profiles.first())
+                .map(|p| p.fake_sni.clone())
+                .unwrap_or_else(|| "www.hcaptcha.com".into()),
+            sni_runtime: None,
+            sni_listener_busy: false,
+            scanner_tab: ScannerTab::Sni,
+            sni_scan_input: "www.cloudflare.com\nwww.hcaptcha.com\ndiscord.com".into(),
+            sni_scan_verify_http: false,
+            sni_scan_builtin_cf: true,
+            sni_scanning: false,
+            sni_scan_results: Vec::new(),
             tls_fragment_on: saved_settings.tls_fragment_on,
             frag_packets: saved_settings.frag_packets,
             frag_length: saved_settings.frag_length,
@@ -624,6 +736,7 @@ impl App {
             resolver_scanning: false,
             resolver_results: Vec::new(),
             resolver_custom_input: String::new(),
+            resolver_scan_source: ResolverScanSource::Curated,
             dns_notice: None,
             saved_dns: saved_settings.saved_dns,
             show_add_dns: false,
@@ -672,6 +785,10 @@ impl App {
             update_state: UpdateState::Idle,
             update_modal_open: false,
 
+            detected_browsers: crate::net::extension_installer::detect_installed_browsers(),
+            ext_installing: None,
+            ext_status: None,
+
             logo: image::Handle::from_bytes(LOGO_BYTES),
         }
     }
@@ -682,9 +799,7 @@ impl App {
     }
 
     pub fn wants_landscape(&self) -> bool {
-        self.server_picker_open
-            || (self.tab == Tab::Configs
-                && matches!(self.vpn_tab, VpnSubTab::Dns | VpnSubTab::Connections))
+        self.server_picker_open || self.tab == Tab::Configs
     }
 
     pub fn is_width_animating(&self) -> bool {
@@ -742,8 +857,29 @@ impl App {
             dns_tunnel_preset: self.dns_tunnel_preset,
             dns_tunnel_resolvers: self.dns_tunnel_resolvers.clone(),
             welcome_seen: !self.welcome_open,
+            sni_profiles: self.sni_profiles.clone(),
+            active_sni_profile_id: self.active_sni_profile_id.clone(),
         };
         let _ = storage::save(SETTINGS_FILE, &data);
+    }
+
+    pub fn active_sni_profile(&self) -> SniSpoofProfile {
+        self.sni_profiles
+            .iter()
+            .find(|p| p.id == self.active_sni_profile_id)
+            .or_else(|| self.sni_profiles.first())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn load_sni_draft(&mut self, profile: &SniSpoofProfile) {
+        self.sni_editing_id = profile.id.clone();
+        self.sni_draft_name = profile.name.clone();
+        self.sni_draft_listen_host = profile.listen_host.clone();
+        self.sni_draft_listen_port = profile.listen_port.to_string();
+        self.sni_draft_connect_ip = profile.connect_ip.clone();
+        self.sni_draft_connect_port = profile.connect_port.to_string();
+        self.sni_draft_fake_sni = profile.fake_sni.clone();
     }
 }
 
@@ -957,9 +1093,39 @@ pub enum Message {
     DownloadAndInstallUpdate,
     UpdateDownloadProgress(u64, u64),
     UpdateDownloaded(Result<(std::path::PathBuf, UpdateAsset), String>),
+    InstallBrowserExtension(usize),
+    BrowserExtensionInstalled(Result<(String, std::path::PathBuf), String>),
+    OpenExtensionFolder(bool),
     RequestResetSettings,
     CancelResetSettings,
     ResetSettings,
+
+    // SNI Spoof Profiles (WinDivert) & SNI Scanner
+    SelectScannerTab(ScannerTab),
+    SelectSniProfile(String),
+    NewSniProfile,
+    SniDraftNameChanged(String),
+    SniDraftListenHostChanged(String),
+    SniDraftListenPortChanged(String),
+    SniDraftConnectIpChanged(String),
+    SniDraftConnectPortChanged(String),
+    SniDraftFakeSniChanged(String),
+    SaveSniProfile,
+    SetActiveSniProfile,
+    DeleteSniProfile,
+    ToggleSniListener,
+    SniListenerStarted(Result<Arc<SniSpoofRuntime>, String>),
+    OpenSniScannerFromSettings,
+    OpenSniSpoofTab,
+    SetResolverScanSource(ResolverScanSource),
+    SniScanInputChanged(String),
+    ToggleSniScanVerifyHttp,
+    ToggleSniScanBuiltinCf,
+    ClearSniScan,
+    StartSniScan,
+    SniScanDone(Vec<SniScanResult>),
+    ApplySniScanTarget(String, String), // (hostname, ip)
+    AutoPickBestSniTarget,
 }
 
 pub fn proxy_mode_label_fa(mode: ProxyMode) -> &'static str {

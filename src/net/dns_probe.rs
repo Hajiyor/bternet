@@ -162,28 +162,43 @@ pub fn total_resolver_pool_count() -> usize {
             .count()
 }
 
-/// Curated Iran ISP + anti-sanction + global UDP-53 resolvers for DNS tunneling survival.
+/// Resolve an IPv4 A record via a specific UDP DNS resolver (used by SNI Scanner when OS DNS is 127.0.0.1).
+pub async fn resolve_a_via(
+    domain: &str,
+    resolver: std::net::SocketAddr,
+    timeout_ms: u64,
+) -> Option<std::net::Ipv4Addr> {
+    let req = make_query_type(domain, 1);
+    let reply = tokio::time::timeout(Duration::from_millis(timeout_ms), query_udp(resolver, &req))
+        .await
+        .ok()??;
+    let (rcode, ips) = extract_a_records(&reply, &req)?;
+    if rcode != 0 {
+        return None;
+    }
+    ips.into_iter()
+        .map(std::net::Ipv4Addr::from)
+        .find(|ip| !is_censorship_hijack_ipv4(&ip.octets()))
+}
+
+/// Curated Iranian ISP recursive + clean global UDP-53 resolvers for DNS tunneling.
+/// Anti-sanction resolvers (Shecan, Electro, 403, Radar, Begzar) are intentionally excluded
+/// because they hijack/filter queries and are unsuitable for DNS tunnel forwarding.
 pub const TUNNEL_RESOLVER_CANDIDATES: &[(&str, &str)] = &[
-    // Iran domestic & anti-sanction resolvers (often stay reachable during strict blackouts)
-    ("178.22.122.100", "Shecan"),
-    ("185.51.200.2", "Shecan 2"),
-    ("10.202.10.202", "403.online"),
-    ("10.202.10.102", "403.online 2"),
-    ("78.157.42.100", "Electro"),
-    ("78.157.42.101", "Electro 2"),
-    ("10.202.10.10", "Radar Game"),
-    ("185.55.226.26", "Begzar"),
-    ("185.55.225.25", "Begzar 2"),
-    ("5.202.100.100", "Pishgaman"),
-    ("194.36.174.161", "Asiatech"),
-    ("217.218.127.127", "TCI / مخابرات"),
-    ("217.218.155.155", "TCI 2 / مخابرات"),
-    ("85.15.1.14", "Shatel"),
-    ("85.15.1.15", "Shatel 2"),
-    ("91.99.101.12", "ParsOnline"),
-    ("185.231.182.126", "HostIran"),
-    ("37.152.182.112", "Shelter"),
-    // Global public resolvers
+    // Iranian ISP recursive resolvers (stay reachable inside national network)
+    ("217.218.127.127", "مخابرات (TCI)"),
+    ("217.218.155.155", "مخابرات 2 (TCI)"),
+    ("85.15.1.14", "شاتل (Shatel)"),
+    ("85.15.1.15", "شاتل 2 (Shatel)"),
+    ("194.36.174.161", "آسیاتک (Asiatech)"),
+    ("91.99.101.12", "پارس‌آنلاین"),
+    ("5.202.100.100", "پیشگامان"),
+    ("185.231.182.126", "هاست‌ایران"),
+    ("80.191.40.41", "تیک‌نت / مخابرات"),
+    ("2.189.44.44", "افرانت"),
+    ("185.8.172.14", "رسپینا"),
+    ("37.152.182.112", "شلتر"),
+    // Clean global recursive resolvers
     ("1.1.1.1", "Cloudflare"),
     ("1.0.0.1", "Cloudflare 2"),
     ("8.8.8.8", "Google"),
@@ -193,15 +208,11 @@ pub const TUNNEL_RESOLVER_CANDIDATES: &[(&str, &str)] = &[
     ("208.67.222.222", "OpenDNS"),
     ("208.67.220.220", "OpenDNS 2"),
     ("94.140.14.14", "AdGuard"),
-    ("94.140.15.15", "AdGuard 2"),
     ("76.76.2.0", "ControlD"),
-    ("45.90.28.0", "NextDNS"),
-    ("194.242.2.2", "Mullvad"),
-    ("84.200.69.80", "DNS.WATCH"),
-    ("77.88.8.8", "Yandex"),
-    ("223.5.5.5", "AliDNS"),
     ("4.2.2.1", "Level3"),
     ("4.2.2.4", "Level3 2"),
+    ("77.88.8.8", "Yandex"),
+    ("84.200.69.80", "DNS.WATCH"),
 ];
 
 #[derive(Debug, Clone)]
@@ -341,7 +352,29 @@ async fn probe_tunnel_resolver(
         };
     }
 
-    // 2) UDP TXT query for cloudflare.com (verifies TXT forwarding required by DNSTT/VayDNS/MasterDNS/NoizDNS)
+    // 2) NXDOMAIN anti-hijack check: query a random nonexistent subdomain.
+    // Resolvers that answer with an IP instead of NXDOMAIN (rcode=3) are hijacking queries.
+    let rand_tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let nx_domain = format!("bt-{rand_tag}.invalid");
+    let req_nx = make_query_type(&nx_domain, 1);
+    let nx_hijacked = tokio::time::timeout(Duration::from_millis(650), query_udp(endpoint, &req_nx))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|reply| extract_a_records(&reply, &req_nx))
+        .is_some_and(|(rc, nx_ips)| rc == 0 && !nx_ips.is_empty());
+
+    if nx_hijacked {
+        return ResolverScanResult {
+            endpoint: ep_str,
+            label,
+            ms: Some(ms),
+            txt_ok: false,
+            hijacked: true,
+        };
+    }
+
+    // 3) UDP TXT query for cloudflare.com (verifies TXT forwarding required by DNSTT/VayDNS/MasterDNS/NoizDNS)
     let req_txt = make_query_type("cloudflare.com", 16);
     let txt_ok = tokio::time::timeout(Duration::from_millis(900), query_udp(endpoint, &req_txt))
         .await
@@ -363,9 +396,20 @@ async fn probe_tunnel_resolver(
     }
 }
 
-/// Concurrently scans curated + custom UDP-53 resolvers, detects DNS hijacking,
-/// verifies TXT record forwarding, and returns results sorted fastest-first.
-pub async fn scan_tunnel_resolvers(custom_raw: String) -> Vec<ResolverScanResult> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResolverScanSource {
+    #[default]
+    Curated,
+    CustomOnly,
+    Bulk,
+}
+
+/// Concurrently scans selected UDP-53 resolvers (Curated / CustomOnly / Bulk),
+/// detects DNS hijacking (NXDOMAIN test), verifies TXT forwarding, and returns results fastest-first.
+pub async fn scan_tunnel_resolvers(
+    custom_raw: String,
+    source: ResolverScanSource,
+) -> Vec<ResolverScanResult> {
     use std::collections::HashSet;
     use std::sync::Arc;
 
@@ -379,17 +423,21 @@ pub async fn scan_tunnel_resolvers(custom_raw: String) -> Vec<ResolverScanResult
             }
         }
     }
-    for &(ip, label) in TUNNEL_RESOLVER_CANDIDATES {
-        if let Some((sa, ep)) = parse_endpoint(ip) {
-            if seen.insert(ep.clone()) {
-                targets.push((sa, ep, label.to_owned()));
+    if source != ResolverScanSource::CustomOnly {
+        for &(ip, label) in TUNNEL_RESOLVER_CANDIDATES {
+            if let Some((sa, ep)) = parse_endpoint(ip) {
+                if seen.insert(ep.clone()) {
+                    targets.push((sa, ep, label.to_owned()));
+                }
             }
         }
     }
-    for line in BULK_DNS_RESOLVERS.lines() {
-        if let Some((sa, ep)) = parse_endpoint(line) {
-            if seen.insert(ep.clone()) {
-                targets.push((sa, ep, "DNS Resolver".into()));
+    if source == ResolverScanSource::Bulk {
+        for line in BULK_DNS_RESOLVERS.lines() {
+            if let Some((sa, ep)) = parse_endpoint(line) {
+                if seen.insert(ep.clone()) {
+                    targets.push((sa, ep, "DNS Resolver".into()));
+                }
             }
         }
     }

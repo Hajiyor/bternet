@@ -89,7 +89,7 @@ pub async fn fetch(
     let client = super::http::client(TIMEOUT, socks_port, system_proxy, redirects)?;
     let mut response = client
         .get(parsed)
-        .header(reqwest::header::USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .header(reqwest::header::USER_AGENT, "v2rayN/7.0")
         .send()
         .await
         .map_err(subscription_error)?;

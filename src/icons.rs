@@ -56,6 +56,8 @@ pub fn flag<'a>(cc: &str, width: f32, height: f32) -> svg::Svg<'a> {
 
 pub const FLAG_IR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 12"><clipPath id="r"><rect width="18" height="12" rx="3"/></clipPath><g clip-path="url(#r)"><rect width="18" height="4" y="0" fill="#239F40"/><rect width="18" height="4" y="4" fill="#FFFFFF"/><rect width="18" height="4" y="8" fill="#DA0000"/></g></svg>"##;
 
+pub const BROWSER_EXT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+
 pub const FLAG_DE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 12"><clipPath id="r"><rect width="18" height="12" rx="3"/></clipPath><g clip-path="url(#r)"><rect width="18" height="4" y="0" fill="#000000"/><rect width="18" height="4" y="4" fill="#DD0000"/><rect width="18" height="4" y="8" fill="#FFCE00"/></g></svg>"##;
 
 pub const FLAG_NL: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 12"><clipPath id="r"><rect width="18" height="12" rx="3"/></clipPath><g clip-path="url(#r)"><rect width="18" height="4" y="0" fill="#AE1C28"/><rect width="18" height="4" y="4" fill="#FFFFFF"/><rect width="18" height="4" y="8" fill="#21468B"/></g></svg>"##;

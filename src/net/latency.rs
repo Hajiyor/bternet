@@ -38,10 +38,9 @@ const TARGETS: &[&str] = &[
 pub async fn through_proxy(socks_port: u16, attempts: u8) -> Result<PingResult> {
     let client = reqwest::Client::builder()
         .timeout(TIMEOUT)
+        .http1_only()
         .redirect(reqwest::redirect::Policy::none())
-        // Reuse the verified tunnel for the timed request. This reports
-        // round-trip latency once the tunnel is ready.
-        .pool_max_idle_per_host(1)
+        .pool_max_idle_per_host(0)
         .proxy(
             reqwest::Proxy::all(format!("socks5h://127.0.0.1:{socks_port}"))
                 .map_err(|e| Error::Other(format!("latency: bad proxy url: {e}")))?,
@@ -53,20 +52,33 @@ pub async fn through_proxy(socks_port: u16, attempts: u8) -> Result<PingResult> 
     let mut connect_ms: Option<u32> = None;
     let mut last_error = String::from("no target reachable");
 
-    for &target in TARGETS {
-        let started = Instant::now();
-        match client.get(target).send().await {
-            Ok(resp) if resp.status() == reqwest::StatusCode::NO_CONTENT => {
-                chosen_target = target;
-                connect_ms = Some(started.elapsed().as_millis().clamp(1, u128::from(u32::MAX)) as u32);
-                drop(resp);
-                break;
-            }
-            Ok(resp) => {
-                last_error = format!("{target} returned {}", resp.status());
-            }
-            Err(error) => {
-                last_error = format!("{target}: {}", request_error(&error));
+    // Two passes with a brief settle delay handle DNS tunnels (DNSTT/VayDNS/NoizDNS/MasterDNS)
+    // whose UDP/Noise session may still be initializing right after the SOCKS port opens.
+    'outer: for pass in 0..2u8 {
+        if pass > 0 {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        }
+        for &target in TARGETS {
+            let started = Instant::now();
+            match client
+                .get(target)
+                .header(reqwest::header::CONNECTION, "close")
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status() == reqwest::StatusCode::NO_CONTENT => {
+                    chosen_target = target;
+                    connect_ms =
+                        Some(started.elapsed().as_millis().clamp(1, u128::from(u32::MAX)) as u32);
+                    drop(resp);
+                    break 'outer;
+                }
+                Ok(resp) => {
+                    last_error = format!("{target} returned {}", resp.status());
+                }
+                Err(error) => {
+                    last_error = format!("{target}: {}", request_error(&error));
+                }
             }
         }
     }

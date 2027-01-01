@@ -56,37 +56,34 @@ fn load_window_icon() -> Option<window::Icon> {
 }
 
 #[cfg(windows)]
-static SINGLE_INSTANCE_EVENT: std::sync::atomic::AtomicIsize =
-    std::sync::atomic::AtomicIsize::new(0);
+const SINGLE_INSTANCE_ADDR: &str = "127.0.0.1:47921";
+
+#[cfg(windows)]
+static SINGLE_INSTANCE_LISTENER: once_cell::sync::OnceCell<
+    std::sync::Mutex<Option<std::net::TcpListener>>,
+> = once_cell::sync::OnceCell::new();
 
 #[cfg(windows)]
 fn ensure_single_instance_or_wake() {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn CreateEventW(
-            lp_event_attributes: *const std::ffi::c_void,
-            b_manual_reset: i32,
-            b_initial_state: i32,
-            lp_name: *const u16,
-        ) -> isize;
-        fn SetEvent(h_event: isize) -> i32;
-        fn CloseHandle(h_object: isize) -> i32;
-        fn GetLastError() -> u32;
-    }
-    const ERROR_ALREADY_EXISTS: u32 = 183;
-    let name: Vec<u16> = "Local\\BterNet_SingleInstance_ShowEvent\0"
-        .encode_utf16()
-        .collect();
-    unsafe {
-        let handle = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
-        if handle != 0 {
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                let _ = SetEvent(handle);
-                let _ = CloseHandle(handle);
-                focus_main_window();
-                std::process::exit(0);
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+
+    match TcpListener::bind(SINGLE_INSTANCE_ADDR) {
+        Ok(listener) => {
+            let _ = SINGLE_INSTANCE_LISTENER.set(std::sync::Mutex::new(Some(listener)));
+        }
+        Err(_) => {
+            // Another instance is already running (even across UAC/Admin boundaries).
+            // Signal it over loopback TCP to restore its hidden tray window, then exit.
+            if let Ok(mut stream) = TcpStream::connect_timeout(
+                &SINGLE_INSTANCE_ADDR.parse().unwrap(),
+                Duration::from_millis(600),
+            ) {
+                let _ = stream.write_all(b"SHOW\n");
+                let _ = stream.flush();
             }
-            SINGLE_INSTANCE_EVENT.store(handle, std::sync::atomic::Ordering::SeqCst);
+            focus_main_window();
+            std::process::exit(0);
         }
     }
 }
@@ -378,8 +375,16 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
     let http_port = app
         .http_proxy_enabled
         .then(|| app.http_port.parse::<u16>().unwrap_or(10809));
-    let sni_fake = (!app.sni_fake_domain.trim().is_empty()).then_some(app.sni_fake_domain.as_str());
-    let sni = app.sni_spoof_on.then_some((app.sni_host.as_str(), sni_fake));
+    let sni_profile = app.sni_spoof_on.then(|| app.active_sni_profile());
+    let use_windivert_sni = sni_profile.is_some()
+        && matches!(
+            cfg.protocol,
+            engine::Protocol::Vless | engine::Protocol::VMess | engine::Protocol::Trojan
+        )
+        && cfg.tls.eq_ignore_ascii_case("tls");
+    // When real WinDivert SNI-Spoofing is active, keep the config's real SNI/Host intact
+    // and route the outbound TCP connection through the local SNI Spoof listener (`127.0.0.1:listen_port`).
+    let sni: Option<(&str, Option<&str>)> = None;
     let frag = app.tls_fragment_on.then_some((
         app.frag_packets.as_str(),
         app.frag_length.as_str(),
@@ -401,6 +406,14 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
         effective_pref,
         |id| core_for_avail.is_core_available(id),
     );
+    if use_windivert_sni {
+        if let Some(ref prof) = sni_profile {
+            if let Some(link) = chain.links.last_mut() {
+                link.params["addr"] = serde_json::json!("127.0.0.1");
+                link.params["port"] = serde_json::json!(prof.listen_port);
+            }
+        }
+    }
     let fallback_xray_chain = if app.preferred_core.is_none()
         && !app.zurvan_fallback_to_xray
         && chain.links.len() == 1
@@ -413,7 +426,7 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
                 | engine::Protocol::Trojan
                 | engine::Protocol::Shadowsocks
         ) {
-        let fb = cfg.to_chain(
+        let mut fb = cfg.to_chain(
             socks_port,
             http_port,
             app.sniffing,
@@ -423,8 +436,40 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
             Some(engine::EngineId::Xray),
             |id| core_for_avail.is_core_available(id),
         );
+        if use_windivert_sni {
+            if let Some(ref prof) = sni_profile {
+                if let Some(link) = fb.links.last_mut() {
+                    link.params["addr"] = serde_json::json!("127.0.0.1");
+                    link.params["port"] = serde_json::json!(prof.listen_port);
+                }
+            }
+        }
         if fb.links.first().map(|l| l.engine) == Some(engine::EngineId::Xray) {
             Some(fb)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let sni_auto_start_task = if use_windivert_sni {
+        if let Some(prof) = sni_profile {
+            let already_same = app
+                .sni_runtime
+                .as_ref()
+                .is_some_and(|r| r.is_running() && r.profile == prof);
+            if !already_same {
+                if let Some(old) = app.sni_runtime.take() {
+                    old.stop();
+                }
+                let logs_sni = app.core.logs.clone();
+                Some(Task::perform(
+                    async move { engine::sni_spoof::start(prof, logs_sni).await },
+                    Message::SniListenerStarted,
+                ))
+            } else {
+                None
+            }
         } else {
             None
         }
@@ -459,7 +504,7 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
     app.public_ip = None;
     app.conn_error = None;
 
-    Task::perform(
+    let start_task = Task::perform(
         async move {
             if stop_existing {
                 let _ = sys::proxy::revert();
@@ -522,7 +567,12 @@ fn start_selected_connection(app: &mut App, stop_existing: bool) -> Task<Message
             Ok(endpoints)
         },
         Message::ConnectFinished,
-    )
+    );
+    if let Some(sni_t) = sni_auto_start_task {
+        Task::batch([sni_t, start_task])
+    } else {
+        start_task
+    }
 }
 
 async fn fetch_subscription_once(
@@ -737,6 +787,17 @@ async fn measure_configs_real(
                     };
                     let port = handle.exposes.as_ref().map(|e| e.port);
                     let measured = if let Some(p) = port {
+                        // DNS tunnels need a brief settle window after SOCKS bind before the
+                        // first request so the UDP/Noise transport doesn't close mid-request.
+                        if matches!(
+                            link.protocol,
+                            engine::Protocol::Dnstt
+                                | engine::Protocol::VayDns
+                                | engine::Protocol::Slipstream
+                                | engine::Protocol::MasterDns
+                        ) {
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
                         match net::latency::through_proxy(p, 1).await {
                             Ok(r) => r.ms.map(|m| m.min(u32::from(u16::MAX)) as i32),
                             Err(err) => {
@@ -938,28 +999,19 @@ fn tray_event_subscription() -> iced::futures::stream::BoxStream<'static, Messag
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TrayCmd>();
         #[cfg(windows)]
         {
-            let wake_handle =
-                SINGLE_INSTANCE_EVENT.load(std::sync::atomic::Ordering::SeqCst);
-            if wake_handle != 0 {
-                let tx_wake = tx.clone();
-                std::thread::spawn(move || {
-                    #[link(name = "kernel32")]
-                    extern "system" {
-                        fn WaitForSingleObject(h_handle: isize, dw_milliseconds: u32) -> u32;
-                    }
-                    const INFINITE: u32 = 0xFFFF_FFFF;
-                    const WAIT_OBJECT_0: u32 = 0;
-                    loop {
-                        let res = unsafe { WaitForSingleObject(wake_handle, INFINITE) };
-                        if res == WAIT_OBJECT_0 {
-                            if tx_wake.send(TrayCmd::ShowWindow).is_err() {
-                                break;
+            if let Some(lock) = SINGLE_INSTANCE_LISTENER.get() {
+                if let Some(listener) = lock.lock().ok().and_then(|mut g| g.take()) {
+                    let tx_wake = tx.clone();
+                    std::thread::spawn(move || {
+                        for conn in listener.incoming() {
+                            if let Ok(_stream) = conn {
+                                if tx_wake.send(TrayCmd::ShowWindow).is_err() {
+                                    break;
+                                }
                             }
-                        } else {
-                            break;
                         }
-                    }
-                });
+                    });
+                }
             }
         }
         std::thread::spawn(move || {
@@ -2765,10 +2817,15 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             if app.resolver_scanning {
                 return Task::none();
             }
-            app.resolver_scanning = true;
+            let source = app.resolver_scan_source;
             let custom = app.resolver_custom_input.clone();
+            if source == net::dns_probe::ResolverScanSource::CustomOnly && custom.trim().is_empty() {
+                app.show_toast("ابتدا حداقل یک IP دلخواه وارد کنید.", true);
+                return Task::none();
+            }
+            app.resolver_scanning = true;
             return Task::perform(
-                async move { net::dns_probe::scan_tunnel_resolvers(custom).await },
+                async move { net::dns_probe::scan_tunnel_resolvers(custom, source).await },
                 Message::TunnelResolversScanned,
             );
         }
@@ -3343,6 +3400,212 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.core
                 .logs
                 .app(LogLevel::Info, "تنظیمات به حالت پیش‌فرض بازگردانی شد.");
+        }
+        // SNI Spoof Profiles (WinDivert) & SNI Scanner
+        Message::SelectScannerTab(tab) => {
+            app.scanner_tab = tab;
+        }
+        Message::SelectSniProfile(id) => {
+            if let Some(prof) = app.sni_profiles.iter().find(|p| p.id == id).cloned() {
+                app.load_sni_draft(&prof);
+            }
+        }
+        Message::NewSniProfile => {
+            let n = app.sni_profiles.len() + 1;
+            let prof = engine::sni_spoof::SniSpoofProfile {
+                id: uuid::Uuid::new_v4().to_string(),
+                name: format!("profile-{n}"),
+                listen_host: "127.0.0.1".into(),
+                listen_port: 40443u16.saturating_add((n as u16).saturating_sub(1)),
+                connect_ip: "162.159.135.42".into(),
+                connect_port: 443,
+                fake_sni: "www.hcaptcha.com".into(),
+            };
+            app.sni_profiles.push(prof.clone());
+            app.load_sni_draft(&prof);
+            app.save_settings();
+            app.show_toast("پروفایل جدید SNI Spoof ساخته شد.", false);
+        }
+        Message::SniDraftNameChanged(v) => app.sni_draft_name = v,
+        Message::SniDraftListenHostChanged(v) => app.sni_draft_listen_host = v,
+        Message::SniDraftListenPortChanged(v) => app.sni_draft_listen_port = v,
+        Message::SniDraftConnectIpChanged(v) => app.sni_draft_connect_ip = v,
+        Message::SniDraftConnectPortChanged(v) => app.sni_draft_connect_port = v,
+        Message::SniDraftFakeSniChanged(v) => app.sni_draft_fake_sni = v,
+        Message::SaveSniProfile => {
+            let lport = app.sni_draft_listen_port.trim().parse::<u16>().unwrap_or(40443);
+            let cport = app.sni_draft_connect_port.trim().parse::<u16>().unwrap_or(443);
+            let name = app.sni_draft_name.trim().to_string();
+            let lhost = app.sni_draft_listen_host.trim().to_string();
+            let cip = app.sni_draft_connect_ip.trim().to_string();
+            let fsni = app.sni_draft_fake_sni.trim().to_string();
+            if name.is_empty() || cip.is_empty() || fsni.is_empty() {
+                app.show_toast("نام، Connect IP و Fake SNI نمی‌توانند خالی باشند.", true);
+                return Task::none();
+            }
+            if let Some(existing) = app.sni_profiles.iter_mut().find(|p| p.id == app.sni_editing_id) {
+                existing.name = name;
+                existing.listen_host = if lhost.is_empty() { "127.0.0.1".into() } else { lhost };
+                existing.listen_port = lport;
+                existing.connect_ip = cip;
+                existing.connect_port = cport;
+                existing.fake_sni = fsni;
+            }
+            app.save_settings();
+            app.show_toast("پروفایل SNI Spoof ذخیره شد ✓", false);
+        }
+        Message::SetActiveSniProfile => {
+            app.active_sni_profile_id = app.sni_editing_id.clone();
+            app.save_settings();
+            app.show_toast("پروفایل به‌عنوان فعال تنظیم شد ✓", false);
+        }
+        Message::DeleteSniProfile => {
+            if app.sni_profiles.len() <= 1 {
+                app.show_toast("حداقل یک پروفایل باید باقی بماند.", true);
+                return Task::none();
+            }
+            let del_id = app.sni_editing_id.clone();
+            app.sni_profiles.retain(|p| p.id != del_id);
+            if app.active_sni_profile_id == del_id {
+                app.active_sni_profile_id = app
+                    .sni_profiles
+                    .first()
+                    .map(|p| p.id.clone())
+                    .unwrap_or_else(|| "default".into());
+            }
+            if let Some(first) = app.sni_profiles.first().cloned() {
+                app.load_sni_draft(&first);
+            }
+            app.save_settings();
+            app.show_toast("پروفایل حذف شد.", false);
+        }
+        Message::ToggleSniListener => {
+            if app.sni_listener_busy {
+                return Task::none();
+            }
+            if let Some(rt) = app.sni_runtime.take() {
+                rt.stop();
+                app.core.logs.app(LogLevel::Info, "لیسنر SNI Spoof متوقف شد.");
+                app.show_toast("لیسنر SNI Spoof متوقف شد.", false);
+                return Task::none();
+            }
+            let prof = app.active_sni_profile();
+            let logs = app.core.logs.clone();
+            app.sni_listener_busy = true;
+            return Task::perform(
+                async move { engine::sni_spoof::start(prof, logs).await },
+                Message::SniListenerStarted,
+            );
+        }
+        Message::SniListenerStarted(res) => {
+            app.sni_listener_busy = false;
+            match res {
+                Ok(rt) => {
+                    let msg = format!(
+                        "لیسنر SNI Spoof فعال شد ({}:{} ← {}:{})",
+                        rt.profile.listen_host,
+                        rt.profile.listen_port,
+                        rt.profile.connect_ip,
+                        rt.profile.connect_port
+                    );
+                    app.sni_runtime = Some(rt);
+                    app.show_toast(msg, false);
+                }
+                Err(err) => {
+                    app.core
+                        .logs
+                        .app(LogLevel::Error, format!("خطای SNI Spoof: {err}"));
+                    app.show_toast(err, true);
+                }
+            }
+        }
+        Message::OpenSniScannerFromSettings => {
+            app.tab = Tab::Configs;
+            app.vpn_tab = VpnSubTab::Scanner;
+            app.scanner_tab = state::ScannerTab::Sni;
+        }
+        Message::OpenSniSpoofTab => {
+            app.tab = Tab::Configs;
+            app.vpn_tab = VpnSubTab::SniSpoof;
+        }
+        Message::SetResolverScanSource(src) => {
+            app.resolver_scan_source = src;
+        }
+        Message::SniScanInputChanged(v) => app.sni_scan_input = v,
+        Message::ToggleSniScanVerifyHttp => app.sni_scan_verify_http = !app.sni_scan_verify_http,
+        Message::ToggleSniScanBuiltinCf => app.sni_scan_builtin_cf = !app.sni_scan_builtin_cf,
+        Message::ClearSniScan => {
+            app.sni_scan_input.clear();
+            app.sni_scan_results.clear();
+        }
+        Message::StartSniScan => {
+            if app.sni_scanning {
+                return Task::none();
+            }
+            app.sni_scanning = true;
+            let raw = app.sni_scan_input.replace(',', "\n");
+            let builtin = app.sni_scan_builtin_cf;
+            let verify_http = app.sni_scan_verify_http;
+            app.show_toast("اسکن SNI کلودفلر شروع شد…", false);
+            return Task::perform(
+                net::sni_scanner::scan_sni_targets(raw, builtin, verify_http),
+                Message::SniScanDone,
+            );
+        }
+        Message::SniScanDone(results) => {
+            app.sni_scanning = false;
+            let ok_cf = results.iter().filter(|r| r.ok && r.is_cloudflare).count();
+            app.sni_scan_results = results;
+            app.show_toast(
+                format!("اسکن SNI کامل شد: {ok_cf} دامنه کلودفلر سالم پیدا شد."),
+                ok_cf == 0,
+            );
+        }
+        Message::ApplySniScanTarget(host, ip) => {
+            let active_id = app.active_sni_profile_id.clone();
+            if let Some(prof) = app.sni_profiles.iter_mut().find(|p| p.id == active_id) {
+                prof.fake_sni = host.clone();
+                if !ip.is_empty() {
+                    prof.connect_ip = ip.clone();
+                }
+                let updated = prof.clone();
+                if app.sni_editing_id == active_id {
+                    app.load_sni_draft(&updated);
+                }
+            }
+            app.save_settings();
+            app.show_toast(format!("روی پروفایل فعال اعمال شد: {host} ({ip})"), false);
+        }
+        Message::AutoPickBestSniTarget => {
+            if let Some(best) = app
+                .sni_scan_results
+                .iter()
+                .find(|r| r.ok && r.is_cloudflare && !r.ip.is_empty())
+                .or_else(|| app.sni_scan_results.iter().find(|r| r.ok && !r.ip.is_empty()))
+                .cloned()
+            {
+                let active_id = app.active_sni_profile_id.clone();
+                if let Some(prof) = app.sni_profiles.iter_mut().find(|p| p.id == active_id) {
+                    prof.fake_sni = best.hostname.clone();
+                    prof.connect_ip = best.ip.clone();
+                    let updated = prof.clone();
+                    if app.sni_editing_id == active_id {
+                        app.load_sni_draft(&updated);
+                    }
+                }
+                app.save_settings();
+                app.show_toast(
+                    format!(
+                        "بهترین هدف روی پروفایل فعال اعمال شد: {} ({} · {}ms)",
+                        best.hostname,
+                        best.ip,
+                        best.ms.unwrap_or(0)
+                    ),
+                    false,
+                );
+            } else {
+                app.show_toast("ابتدا اسکن SNI را اجرا کنید.", true);
+            }
         }
     }
     Task::none()
